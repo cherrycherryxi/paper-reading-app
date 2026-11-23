@@ -1,6 +1,6 @@
 # anatomy.md
 
-> Auto-maintained by OpenWolf. Last scanned: 2026-11-08T08:41:10.607Z
+> Auto-maintained by OpenWolf. Last scanned: 2026-11-23T12:53:33.660Z
 > Files: 455 tracked | Anatomy hits: 0 | Misses: 0
 
 ## ../../../../../../../../var/folders/yb/15nyb3q91413vztqkb0jpz680000gn/T/tmp.3pUTW8F5/wt/optimization/
@@ -411,7 +411,7 @@
 - `ci.yml` — CI: CI (~664 tok)
 - `claude-code-review.yml` — CI: Claude Code Review (~360 tok)
 - `claude.yml` — CI: Claude Code (~539 tok)
-- `codex-address-review.yml` — CI: Ask Codex to address review feedback (~1180 tok)
+- `codex-address-review.yml` — CI: Ask Codex to address review feedback (~1305 tok)
 
 ## .kiro/specs/agent-backend-reliability/
 

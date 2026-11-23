@@ -6448,3 +6448,7 @@
 | 16:41 | Created ../../Library/Application Support/io.github.clash-verge-rev.clash-verge-rev/profiles/Script.js | — | ~275 |
 | 16:42 | 修复 Gmail 收发：Clash Script 新建 📧 Gmail 专用组走香港，不动全局节点 | .wolf/cerebrum.md, .wolf/buglog.json (bug-614) | 收发验证通过；已按 owner 要求删除擅自新建的 memory md 并改为 OpenWolf 记录 | ~9000 |
 | 16:42 | Session end: 29 writes across 16 files (README.md, project_daily_loop_automation.md, MEMORY.md, paper-tunnel-named.sh, com.huangnanqi.paper-tunnel-named.plist) | 9 reads | ~11233 tok |
+| 16:44 | Session end: 29 writes across 16 files (README.md, project_daily_loop_automation.md, MEMORY.md, paper-tunnel-named.sh, com.huangnanqi.paper-tunnel-named.plist) | 9 reads | ~11233 tok |
+| 20:52 | Session end: 29 writes across 16 files (README.md, project_daily_loop_automation.md, MEMORY.md, paper-tunnel-named.sh, com.huangnanqi.paper-tunnel-named.plist) | 9 reads | ~11233 tok |
+| 20:53 | Edited .github/workflows/codex-address-review.yml | modified NOTE() | ~118 |
+| 20:53 | 排查 GitHub PAT paper-reading-codex-review-trigger 过期：workflow 已暂停、无影响 | .wolf/cerebrum.md, .github/workflows/codex-address-review.yml | 已在 cerebrum 与 workflow 注释中写明结论 | ~4000 |
