@@ -13,6 +13,11 @@ jobs:
     name: Request a Codex follow-up
     # Paused during the Codex -> CCDS migration. The bounded implementation is
     # retained for an explicit future replacement or rollback.
+    #
+    # NOTE (2026-11-23): the PAT behind secrets.CODEX_TRIGGER_TOKEN
+    # (paper-reading-codex-review-trigger) has expired. Nothing breaks while this
+    # job stays paused — regenerate the token and update the secret before
+    # re-enabling the `if:` guard below.
     if: >-
       ${{ false &&
       github.event.review.user.login == 'chatgpt-codex-connector[bot]' &&
