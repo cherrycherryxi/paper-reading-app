@@ -10977,6 +10977,126 @@
       "related_bugs": [],
       "occurrences": 1,
       "last_seen": "2026-11-08T16:45:00+08:00"
+    },
+    {
+      "id": "bug-615",
+      "timestamp": "2026-12-13T21:10:00+08:00",
+      "error_message": "iPhone 上 AI 建议「📝 新增笔记」卡片点确认后一直显示「执行中...」，用户以为笔记没有写入",
+      "file": "chat.js; app_server.py",
+      "root_cause": "approve 端点本身就是审批+执行。服务端 19:55:40 已 dispatch 成功并把笔记写入 prod user_state（agent_actions 状态 EXECUTED，trace ACTION_EXECUTED success=true），但响应体（包含 445KB 的完整 state）在回传途中因客户端断连/移动网络抖动未被前端收到（_send_json 的 wfile.write 抛 BrokenPipe，被 handle_one_request 静默吞掉，访问日志仍打 200）。前端把这次请求当作失败显示「重试」，用户 19:55:49 重试时服务端因状态已是 EXECUTED 返回 400（invalid action state transition: EXECUTED -> APPROVED），前端不识别「已执行」仍显示重试；再次点击后请求挂起，卡片永久停留「执行中...」。",
+      "fix": "已修复（2026-12-13）：1) 后端 app_server.py /approve 先查 action 状态，若已 EXECUTED 则幂等返回 200 {ok, action, state, stateVersion}，不再 transition/dispatch（不重复写笔记）；2) 前端 chat.js approveAction 使用 AbortSignal.timeout(30s)（AbortController fallback）兜底，超时抛 code=approve_timeout 并 toast「请求超时，操作可能已执行，请刷新确认」，按钮回到「重试」，重试命中后端幂等。测试：agent_backend_reliability_test.py 新增 test_approve_retry_on_executed_action_is_idempotent；agent_backend_property_test.py 两条旧断言按新语义更新；chat-agent-approval.test.js 新增 bug-615 超时+重试用例。全量 Python 546 passed、前端 582 passed。",
+      "tags": [
+        "agent-action",
+        "approve",
+        "ui-stuck",
+        "broken-pipe",
+        "idempotency",
+        "prod"
+      ],
+      "related_bugs": [
+        "bug-548"
+      ],
+      "occurrences": 1,
+      "last_seen": "2026-12-13T21:00:00+08:00"
+    },
+    {
+      "id": "auto-059",
+      "timestamp": "2026-12-13T12:59:56.194Z",
+      "error_message": "Missing error handling in createApproveTimeoutSignal",
+      "file": "chat.js",
+      "root_cause": "Code path had no error handling — exceptions would propagate uncaught",
+      "fix": "Added try/catch block",
+      "tags": [
+        "auto-detected",
+        "error-handling",
+        "js"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-12-13T12:59:56.194Z"
+    },
+    {
+      "id": "auto-060",
+      "timestamp": "2026-12-13T12:59:57.981Z",
+      "error_message": "Null/undefined access in ",
+      "file": "chat.js",
+      "root_cause": "Property access on potentially null/undefined value",
+      "fix": "Added null safety (optional chaining or null check)",
+      "tags": [
+        "auto-detected",
+        "null-safety",
+        "js"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-12-13T12:59:57.981Z"
+    },
+    {
+      "id": "auto-061",
+      "timestamp": "2026-12-13T13:00:17.614Z",
+      "error_message": "Missing await",
+      "file": "tests/frontend/chat-agent-approval.test.js",
+      "root_cause": "Async call without await — returned Promise instead of value",
+      "fix": "Added await to async call",
+      "tags": [
+        "auto-detected",
+        "async-fix",
+        "js"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-12-13T13:00:17.614Z"
+    },
+    {
+      "id": "auto-062",
+      "timestamp": "2026-12-13T13:00:45.999Z",
+      "error_message": "Significant refactor of ",
+      "file": "tests/agent/agent_backend_property_test.py",
+      "root_cause": "2 lines replaced/restructured",
+      "fix": "Rewrote 7→10 lines (2 removed)",
+      "tags": [
+        "auto-detected",
+        "refactor",
+        "py"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-12-13T13:00:45.999Z"
+    },
+    {
+      "id": "auto-063",
+      "timestamp": "2026-12-13T13:02:51.021Z",
+      "error_message": "Wrong return value",
+      "file": "app_server.py",
+      "root_cause": "Was returning: data[\"choices\"][0][\"message\"][\"content\"].strip()",
+      "fix": "Now returns: content.strip()",
+      "tags": [
+        "auto-detected",
+        "return-value",
+        "py"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-12-13T13:02:51.021Z"
+    },
+    {
+      "id": "bug-616",
+      "timestamp": "2026-12-13T21:40:00+08:00",
+      "error_message": "POST /api/reading-insights 连续返回 502（prod 日志 19:59:37/40/44），前端显示「AI 解读暂不可用」",
+      "file": "app_server.py",
+      "root_cause": "deepseek-v4-flash 是推理模型：max_tokens 同时覆盖 reasoning + answer。reading-insights 用 max_tokens=420，真实 metrics 下推理就要 740~1235 token，420 被推理完全吃光（finish_reason=length，reasoning_tokens=420，content 为空字符串），parse_reading_insight_narratives 抛 ValueError「返回格式无效」→ 端点返回 502。用 prod 真实 state 构造同一 prompt 复现：max_tokens=420 连续三次空返回；1200/2400 均正常解析。历史压缩 _compress_history 用 max_tokens=300 有同样风险，且失败会写入空摘要。",
+      "fix": "1) reading-insights max_tokens 420 → 2400（实测推理峰值 1235，留余量；计费按实际输出，调高上限不增加成本）；2) 历史压缩 max_tokens 300 → 1600；3) call_deepseek 检测 content 为空且 finish_reason=length 时抛 RuntimeError 说明「推理消耗了全部额度」，不再返回空串让下游误报「格式无效」。测试：reading_insights_test 断言 max_tokens>=2000；deepseek_retry_test 覆盖空 content+length 抛错、空 content+stop 仍返回空。全量 549 passed。",
+      "tags": [
+        "deepseek",
+        "reasoning-model",
+        "reading-insights",
+        "max-tokens",
+        "502",
+        "truncation"
+      ],
+      "related_bugs": [],
+      "occurrences": 3,
+      "last_seen": "2026-12-13T21:40:00+08:00"
     }
   ]
 }

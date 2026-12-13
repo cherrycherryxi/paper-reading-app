@@ -1,6 +1,6 @@
 # anatomy.md
 
-> Auto-maintained by OpenWolf. Last scanned: 2026-11-23T12:53:33.660Z
+> Auto-maintained by OpenWolf. Last scanned: 2026-12-13T13:03:27.203Z
 > Files: 455 tracked | Anatomy hits: 0 | Misses: 0
 
 ## ../../../../../../../../var/folders/yb/15nyb3q91413vztqkb0jpz680000gn/T/tmp.3pUTW8F5/wt/optimization/
@@ -342,11 +342,11 @@
 - `.gitattributes` — Git attributes (~124 tok)
 - `.gitignore` — Git ignore rules (~252 tok)
 - `AGENTS.md` — paper-reading-app Project Instructions (~649 tok)
-- `app_server.py` — import: static_asset_version, research_store, research_runner, ensure_research_gateway + 2 more (~85118 tok)
+- `app_server.py` — import: static_asset_version, research_store, research_runner, ensure_research_gateway + 2 more (~85844 tok)
 - `app.js` — Declares AUTH_TOKEN_KEY (~84635 tok)
 - `backend.log` (~81214 tok)
 - `Caddyfile` — Caddy 2 config — auto Let's Encrypt + HTTP/3 + gzip (~386 tok)
-- `chat.js` — STREAM_IDLE_TIMEOUT_MS: normalizePreferredBookValue, activeBookId, activeQuoteId + 20 more (~16534 tok)
+- `chat.js` — STREAM_IDLE_TIMEOUT_MS: normalizePreferredBookValue, activeBookId, activeQuoteId + 20 more (~16971 tok)
 - `chat.js` — STREAM_IDLE_TIMEOUT_MS: normalizePreferredBookValue, activeBookId, activeQuoteId + 20 more (~15572 tok)
 - `CLAUDE.md` — OpenWolf (~1634 tok)
 - `deep_reading.py` — Deep-reading research runs backed by a sidecar DeepSeek Harness runtime. (~6966 tok)
@@ -594,8 +594,8 @@
 - `action_executor_atomic_test.py` — Regression test for OPT-029 (Layer A): ActionExecutor.execute_action() must (~1554 tok)
 - `action_executor_utc_ts_test.py` — Regression tests for OPT-024: ActionExecutor must write UTC timestamps (ending with 'Z'). (~1960 tok)
 - `admin_gating_test.py` — Regression tests for admin-username gating of operator UI. (~2002 tok)
-- `agent_backend_property_test.py` — Tests: property_database_migration_creates_expected_schema, property_request_validation_ordering, property_parse_failure_visibility, parser_salvage... (~15543 tok)
-- `agent_backend_reliability_test.py` — Tests: chat_response_includes_trace_and_persists_pending_action, chat_parse_failure_returns_degraded_status_without_actions, chat_validation_failur... (~7706 tok)
+- `agent_backend_property_test.py` — AgentBackendPropertyTests: setUp, tearDown, request_json, request_sse_events + 12 more (~15705 tok)
+- `agent_backend_reliability_test.py` — AgentBackendReliabilityTests: setUp, tearDown, request_json, send_response + 14 more (~8316 tok)
 - `agent_evaluation_framework_test.py` — Tests: outcome_score_rewards_matching_outcome_action_and_reply, outcome_and_trajectory_scores_drop_when_action_type_mismatches, robustness_fails_fo... (~1854 tok)
 - `agent_golden_set_eval.py` — GoldenSetEvaluator: close, request_json, run_case, fake_deepseek + 8 more (~3540 tok)
 - `agent_link_thought_test.py` — Tests: chat_valid_link_thought_returns_pending_action, chat_missing_thought_field_rejected, chat_missing_source_id_rejected, chat_wrong_type_source... (~3644 tok)
@@ -623,7 +623,7 @@
 - `deep_reading_runtime_test.py` — DeepReadingRuntimeTests: test_capability_is_explicitly_opt_in, test_external_runtime_prefers_single_ (~920 tok)
 - `deep_reading_store_test.py` — DeepReadingStoreTests: setUp, tearDown, test_run_token_binds_gateway_to_server_side_user, test_conte (~1001 tok)
 - `deep_reading_web_test.py` — DeepReadingWebTests: setUp, tearDown, context, test_server_switch_defaults_off + 10 more (~2347 tok)
-- `deepseek_retry_test.py` — DeepseekRetryTest: test_success_no_retry, test_uses_model_from_environment_configuration, test_retri (~5517 tok)
+- `deepseek_retry_test.py` — DeepseekRetryTest: test_success_no_retry, test_uses_model_from_environment_configuration, test_empty (~6072 tok)
 - `deployment_config_test.py` — Regression tests for production deployment configuration (P3 commercialization). (~1379 tok)
 - `gc_thread_test.py` — Tests for the GC background thread wired up in main() (OPT-010). (~1367 tok)
 - `image_type_detection_test.py` — Tests for the _detect_image_type magic-byte helper (OPT-007). (~478 tok)
@@ -640,7 +640,7 @@
 - `prompt_builder_recent_quotes_test.py` — Tests: book_with_more_than_20_quotes_sends_newest_20, book_with_20_or_fewer_quotes_sends_all, quotes_are_ordered_newest_first (~968 tok)
 - `quote_ocr_engine_test.py` — _FakeResp: read, test_returns_normalized_text_from_stdout, test_default_langs_excludes_eng, test_mis (~5030 tok)
 - `rate_limit_test.py` — Regression tests for AI endpoint rate limiting (P0 commercialization). (~2412 tok)
-- `reading_insights_test.py` — ReadingInsightsTests: setUp, tearDown, request, test_parser_accepts_fenced_json_and_bounds_copy + 3 (~991 tok)
+- `reading_insights_test.py` — ReadingInsightsTests: setUp, tearDown, request, test_parser_accepts_fenced_json_and_bounds_copy + 4 (~1206 tok)
 - `reading_mcp_server_tools_test.py` — Tests: add_note_writes_note_to_quotes_head, add_note_rejects_empty_content_without_writing, add_book_creates_wishlist_book_and_skips_duplicate, add... (~5530 tok)
 - `recompress_originals_test.py` — OPT-085 历史大图清理脚本的目标选择/参数解析回归锁。 (~982 tok)
 - `register_ensure_state_utc_ts_test.py` — Regression tests for OPT-038: user registration and ensure_user_state() must (~1449 tok)
@@ -673,7 +673,7 @@
 - `book-reading-dates.test.js` — OPT-074: a book's startedAt/finishedAt are auto-filled by saveSession() but were (~7300 tok)
 - `book-review-rating.test.js` — OPT-098: AI 读后感生成 + 星级评分（E159 + E160 合并 PR） (~3049 tok)
 - `book-tag-filter-more.test.js` — OPT-145：标签筛选首屏只展示常用项，并提供可搜索的完整标签面板。 (~1471 tok)
-- `chat-agent-approval.test.js` — test: createElementStub, innerHTML, innerHTML + 4 more (~6960 tok)
+- `chat-agent-approval.test.js` — test: createElementStub, innerHTML, innerHTML + 4 more (~7542 tok)
 - `clear-filters.test.js` — 「一键清除全部筛选」从书单页扩展到 记录 / 摘抄 / 关联 三页（呼应 07-11 signal）。 (~1496 tok)
 - `combobox-position-and-label.test.js` — bug-415: 关联对话框书籍 combobox 两个问题 (~1472 tok)
 - `combobox-single-open.test.js` — bug-406: 关联对话框「在目标摘抄框输入，却弹出并显示来源那一侧的下拉」。 (~1391 tok)

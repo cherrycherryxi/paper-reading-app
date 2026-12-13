@@ -6452,3 +6452,30 @@
 | 20:52 | Session end: 29 writes across 16 files (README.md, project_daily_loop_automation.md, MEMORY.md, paper-tunnel-named.sh, com.huangnanqi.paper-tunnel-named.plist) | 9 reads | ~11233 tok |
 | 20:53 | Edited .github/workflows/codex-address-review.yml | modified NOTE() | ~118 |
 | 20:53 | 排查 GitHub PAT paper-reading-codex-review-trigger 过期：workflow 已暂停、无影响 | .wolf/cerebrum.md, .github/workflows/codex-address-review.yml | 已在 cerebrum 与 workflow 注释中写明结论 | ~4000 |
+| 20:54 | Session end: 30 writes across 17 files (README.md, project_daily_loop_automation.md, MEMORY.md, paper-tunnel-named.sh, com.huangnanqi.paper-tunnel-named.plist) | 9 reads | ~11351 tok |
+
+## Session: 2026-12-13 20:53
+
+| Time | Action | File(s) | Outcome | ~Tokens |
+|------|--------|---------|---------|--------|
+| 20:56 | 排查 iPhone 端 AI 建议卡片卡「执行中...」：服务端已写入成功，前端因响应丢失+400 非幂等卡死 | chat.js, app_server.py, .wolf/buglog.json | 定位完成，数据已确认在库，修复方案待确认 | ~14k |
+| 20:59 | Edited app_server.py | modified retry() | ~397 |
+| 20:59 | Edited chat.js | expanded (+6 lines) | ~183 |
+| 20:59 | Edited chat.js | added error handling | ~406 |
+| 20:59 | Edited chat.js | added optional chaining | ~94 |
+| 21:00 | Edited tests/agent/agent_backend_reliability_test.py | modified test_reject_action_transitions_without_state_mutation() | ~20 |
+| 21:00 | Edited tests/agent/agent_backend_reliability_test.py | modified test_approve_retry_on_executed_action_is_idempotent() | ~636 |
+| 21:00 | Edited tests/frontend/chat-agent-approval.test.js | added 1 condition(s) | ~83 |
+| 21:00 | Edited tests/frontend/chat-agent-approval.test.js | added 3 condition(s) | ~628 |
+| 21:00 | Edited tests/agent/agent_backend_property_test.py | 7→10 lines | ~144 |
+| 21:00 | Edited tests/agent/agent_backend_property_test.py | expanded (+7 lines) | ~167 |
+| 21:01 | 修复 bug-615：approve 幂等 + 前端超时，解决移动端丢响应后卡片卡「执行中...」 | app_server.py, chat.js, tests/agent/agent_backend_reliability_test.py, tests/agent/agent_backend_property_test.py, tests/frontend/chat-agent-approval.test.js | 全量测试通过 (Python 546 / 前端 582) | ~20k |
+| 21:02 | Edited app_server.py | expanded (+11 lines) | ~254 |
+| 21:02 | Edited app_server.py | 7→10 lines | ~141 |
+| 21:02 | Edited app_server.py | 2→6 lines | ~122 |
+| 21:03 | Edited app_server.py | 5→7 lines | ~161 |
+| 21:03 | Edited app_server.py | 4→4 lines | ~75 |
+| 21:03 | Edited tests/agent/reading_insights_test.py | modified test_endpoint_reserves_enough_max_tokens_for_reasoning_model() | ~235 |
+| 21:03 | Edited tests/agent/deepseek_retry_test.py | modified test_empty_content_truncated_by_length_raises_instead_of_returning_blank() | ~596 |
+| 21:03 | 排查并修复 reading-insights 连续 502：deepseek-v4-flash 推理 token 吃光 max_tokens=420，content 为空 | app_server.py, tests/agent/reading_insights_test.py, tests/agent/deepseek_retry_test.py, .wolf/buglog.json | 已用真实 prompt 复现并验证修复 (420 空 / 2400 正常)，全量 549 passed | ~18k |
+| 21:03 | Session end: 17 writes across 7 files (app_server.py, chat.js, agent_backend_reliability_test.py, chat-agent-approval.test.js, agent_backend_property_test.py) | 8 reads | ~228133 tok |
