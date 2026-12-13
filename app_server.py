@@ -2783,7 +2783,10 @@ def compress_chat_history_if_needed(
                 "将以下对话压缩为200字内摘要，保留书名、核心观点和已执行的操作，直接输出摘要，不要前缀：\n"
                 + json.dumps(to_compress, ensure_ascii=False)
             )}],
-            max_tokens=300,
+            # bug-616: deepseek-v4-flash spends max_tokens on reasoning first;
+            # 300 was fully consumed by reasoning and returned empty content,
+            # which would have replaced the history with an empty summary.
+            max_tokens=1600,
         )
         compressed = [{"role": "assistant", "content": f"[对话历史摘要]\n{summary.strip()}"}] + recent
         state.setdefault("chatHistories", {})[history_key] = compressed
@@ -4005,7 +4008,18 @@ def call_deepseek(messages: list[dict], model: str | None = None, max_tokens: in
         try:
             with urlopen(request, timeout=120) as response:
                 data = json.loads(response.read().decode("utf-8"))
-                return data["choices"][0]["message"]["content"].strip()
+                choice = data["choices"][0]
+                content = (choice.get("message") or {}).get("content") or ""
+                if not content.strip() and choice.get("finish_reason") == "length":
+                    # deepseek-v4-flash is a reasoning model: max_tokens covers
+                    # reasoning + answer. Too small a budget is fully consumed by
+                    # reasoning and content comes back empty (bug-616). Surface
+                    # the real cause instead of returning "" and letting the
+                    # caller report "格式无效".
+                    raise RuntimeError(
+                        "DeepSeek 输出被 max_tokens 截断（推理消耗了全部额度），请调大 max_tokens"
+                    )
+                return content.strip()
         except HTTPError as error:
             error_payload = error.read().decode("utf-8", errors="ignore")
             if error.code in DEEPSEEK_RETRYABLE_CODES and attempt + 1 < DEEPSEEK_MAX_ATTEMPTS:
@@ -5229,7 +5243,13 @@ class Handler(BaseHTTPRequestHandler):
                 f"聚合统计：{serialized_metrics}"
             )
             try:
-                raw = call_deepseek([{"role": "user", "content": prompt}], max_tokens=420)
+                # bug-616: deepseek-v4-flash is a reasoning model — max_tokens
+                # includes reasoning_tokens. At 420 the four-insight JSON task
+                # consistently burned the whole budget on reasoning, returned
+                # empty content (finish_reason=length) and every request 502'd.
+                # Observed reasoning alone ranges ~740-1235 tokens, so keep a
+                # wide ceiling; billing is per actual output, not max_tokens.
+                raw = call_deepseek([{"role": "user", "content": prompt}], max_tokens=2400)
                 self._send_json({"narratives": parse_reading_insight_narratives(raw)})
             except ValueError as error:
                 self._send_json({"error": str(error)}, 502)
@@ -6544,6 +6564,27 @@ class Handler(BaseHTTPRequestHandler):
             dispatcher = MCPToolDispatcher()
             metrics_collector = MetricsCollector()
             try:
+                existing = state_machine.get_action(conn, action_id, user["id"])
+                if existing and existing["status"] == ACTION_STATUS_EXECUTED:
+                    # Idempotent retry (bug-615): the client may never receive
+                    # the success response — iOS suspends the tab or the mobile
+                    # network drops the socket while the body is streaming — and
+                    # re-sends /approve. The action already ran; a second
+                    # EXECUTED -> APPROVED transition would 400 and pin the
+                    # confirmation card on "执行中..." forever. Return the
+                    # current state instead of executing again.
+                    state = load_state(conn, user["id"])
+                    version = state_version(conn, user["id"])
+                    conn.close()
+                    self._send_json(
+                        {
+                            "ok": True,
+                            "action": existing,
+                            "state": state,
+                            "stateVersion": version,
+                        }
+                    )
+                    return
                 action = state_machine.transition(conn, action_id, user["id"], ACTION_STATUS_APPROVED)
                 trace_manager.log_event(conn, action["traceId"], "ACTION_APPROVED", {"actionId": action_id})
                 metrics_collector.record_action_metric(

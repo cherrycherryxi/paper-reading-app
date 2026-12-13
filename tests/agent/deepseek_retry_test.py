@@ -51,6 +51,50 @@ class DeepseekRetryTest(unittest.TestCase):
         request = mock_open.call_args.args[0]
         self.assertEqual(json.loads(request.data.decode("utf-8"))["model"], "deepseek-configured-test")
 
+    # --- reasoning-model token budget (bug-616) ---
+
+    def test_empty_content_truncated_by_length_raises_instead_of_returning_blank(self):
+        """deepseek-v4-flash is a reasoning model: max_tokens covers reasoning.
+
+        When the budget is exhausted by reasoning (finish_reason=length) the API
+        returns empty content. Returning "" used to surface as a misleading
+        "格式无效" at the parser; raise the real cause instead.
+        """
+        resp = MagicMock()
+        resp.__enter__ = lambda s: s
+        resp.__exit__ = MagicMock(return_value=False)
+        resp.read.return_value = json.dumps(
+            {
+                "choices": [
+                    {
+                        "message": {"content": "", "reasoning_content": "thinking..."},
+                        "finish_reason": "length",
+                    }
+                ]
+            }
+        ).encode("utf-8")
+        with patch("app_server.DEEPSEEK_API_KEY", "sk-test"), patch(
+            "app_server.urlopen", return_value=resp
+        ):
+            with self.assertRaises(RuntimeError) as ctx:
+                app_server.call_deepseek([{"role": "user", "content": "hi"}])
+
+        self.assertIn("max_tokens", str(ctx.exception))
+
+    def test_empty_content_with_stop_finish_returns_blank(self):
+        # An empty answer that the model chose to stop is not a budget problem;
+        # keep returning "" so callers can apply their own contract checks.
+        resp = MagicMock()
+        resp.__enter__ = lambda s: s
+        resp.__exit__ = MagicMock(return_value=False)
+        resp.read.return_value = json.dumps(
+            {"choices": [{"message": {"content": ""}, "finish_reason": "stop"}]}
+        ).encode("utf-8")
+        with patch("app_server.DEEPSEEK_API_KEY", "sk-test"), patch(
+            "app_server.urlopen", return_value=resp
+        ):
+            self.assertEqual(app_server.call_deepseek([{"role": "user", "content": "hi"}]), "")
+
     # --- retryable HTTP codes ---
 
     def test_retries_on_429(self):

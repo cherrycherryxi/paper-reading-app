@@ -241,6 +241,9 @@ function createHarness(overrides = {}) {
     setTimeout: window.setTimeout,
     clearTimeout: window.clearTimeout,
   };
+  if (overrides.AbortSignal) {
+    context.AbortSignal = overrides.AbortSignal;
+  }
 
   vm.runInNewContext(chatSource, context, { filename: "chat.js" });
 
@@ -547,6 +550,65 @@ test("e2e: execution failure is surfaced in the confirmation button state", asyn
   assert.equal(confirmBtn.textContent, "重试");
   assert.equal(confirmBtn.disabled, false);
   assert.ok(errors.some((line) => line.includes("approveAction error:")));
+});
+
+test("bug-615: approve timeout surfaces a retryable error instead of hanging on 执行中...", async () => {
+  let approveCalls = 0;
+  const toasts = [];
+  const fakeSignal = { aborted: false, timeoutMs: 0 };
+  let harness;
+
+  harness = createHarness({
+    AbortSignal: {
+      timeout(ms) {
+        fakeSignal.timeoutMs = ms;
+        return fakeSignal;
+      },
+    },
+    paperReadingApp: {
+      showToast(message) {
+        toasts.push(message);
+      },
+    },
+    apiFetch: async (url, options) => {
+      harness.apiCalls.push({ url, options });
+      if (url === "/api/chat") {
+        return {
+          reply: "assistant reply",
+          history: [],
+          actions: [{ id: "action-1", type: "tag", data: { tags: ["哲学"] }, status: "PENDING_APPROVAL" }],
+        };
+      }
+      if (url === "/api/agent-actions/action-1/approve") {
+        approveCalls += 1;
+        if (approveCalls === 1) {
+          // Simulate a lost response: AbortSignal.timeout fires, fetch rejects.
+          assert.equal(options.signal, fakeSignal);
+          fakeSignal.aborted = true;
+          throw new Error("The operation was aborted");
+        }
+        return { ok: true, action: { id: "action-1", status: "EXECUTED" }, state: harness.getAppState() };
+      }
+      throw new Error(`Unhandled apiFetch: ${url}`);
+    },
+  });
+
+  harness.input.value = "hello";
+  await harness.sendBtn.dispatch("click");
+  const confirmContainer = harness.getConfirmContainer();
+  const confirmBtn = confirmContainer.querySelector(".agent-confirm-btn");
+
+  await confirmBtn.onclick();
+
+  assert.equal(confirmBtn.textContent, "重试");
+  assert.equal(confirmBtn.disabled, false);
+  assert.equal(fakeSignal.timeoutMs, 30000);
+  assert.ok(toasts.includes("请求超时，操作可能已执行，请刷新确认"));
+
+  // Retry succeeds: the backend treats an already-EXECUTED approve as idempotent.
+  await confirmBtn.onclick();
+  assert.equal(approveCalls, 2);
+  assert.equal(harness.getConfirmContainer(), null);
 });
 
 // E24: streaming chat inactivity timeout + retry.

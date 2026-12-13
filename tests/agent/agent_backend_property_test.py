@@ -724,8 +724,15 @@ class AgentBackendPropertyTests(unittest.TestCase):
         self.assertEqual(approve_status, 200)
         self.assertEqual(approve_payload["action"]["status"], "EXECUTED")
 
+        # bug-615: approve is idempotent on an EXECUTED action (a client that
+        # lost the success response retries); every other transition still 400s.
+        idempotent_status, idempotent_payload = self.request_json(
+            "POST", f"/api/agent-actions/{action_id}/approve", token=self.token
+        )
+        self.assertEqual(idempotent_status, 200)
+        self.assertEqual(idempotent_payload["action"]["status"], "EXECUTED")
+
         invalid_transitions = [
-            self.request_json("POST", f"/api/agent-actions/{action_id}/approve", token=self.token),
             self.request_json("POST", f"/api/agent-actions/{action_id}/reject", token=self.token),
         ]
         for status, payload in invalid_transitions:
@@ -958,8 +965,11 @@ class AgentBackendPropertyTests(unittest.TestCase):
             f"/api/agent-actions/{action_id}/approve",
             token=self.token,
         )
-        self.assertEqual(duplicate_status, 400)
-        self.assertIn("invalid action state transition", duplicate_payload["error"])
+        # bug-615: a retried approve is idempotent success (the mobile client
+        # may have lost the first response), but must not execute again.
+        self.assertEqual(duplicate_status, 200)
+        self.assertTrue(duplicate_payload["ok"])
+        self.assertEqual(duplicate_payload["action"]["status"], "EXECUTED")
 
         state_after_second = self.load_state()
         second_book = next(book for book in state_after_second["books"] if book["id"] == "book-1")

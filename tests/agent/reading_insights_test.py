@@ -71,6 +71,20 @@ class ReadingInsightsTests(unittest.TestCase):
         self.assertIn('"bookCount":3', prompt)
         self.assertNotIn("摘抄原文", prompt)
 
+    @patch("app_server.call_deepseek")
+    def test_endpoint_reserves_enough_max_tokens_for_reasoning_model(self, model):
+        """bug-616: deepseek-v4-flash spends max_tokens on reasoning first.
+
+        At 420 the four-insight task consistently burned the whole budget on
+        reasoning, returned empty content (finish_reason=length) and every
+        request 502'd. Keep the ceiling well above the observed reasoning
+        footprint (~740-1235 tokens).
+        """
+        model.return_value = json.dumps({key: "x" for key in app_server.READING_INSIGHT_KEYS})
+        status, _ = self.request({"metrics": {"weeks": [1]}})
+        self.assertEqual(status, 200)
+        self.assertGreaterEqual(model.call_args.kwargs.get("max_tokens", 0), 2000)
+
     def test_endpoint_requires_auth_and_rejects_empty_metrics(self):
         status, _ = self.request({"metrics": {}}, token="bad")
         self.assertEqual(status, 401)

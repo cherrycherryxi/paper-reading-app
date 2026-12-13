@@ -252,6 +252,57 @@ class AgentBackendReliabilityTests(unittest.TestCase):
         stored_book = next(book for book in state["books"] if book["id"] == "book-1")
         self.assertIn("哲学", stored_book["tags"])
 
+    def test_approve_retry_on_executed_action_is_idempotent(self):
+        """bug-615: re-approving an already-EXECUTED action returns 200, no re-run.
+
+        A mobile client can lose the success response mid-body (iOS suspends
+        the tab / drops the socket). The retry used to hit EXECUTED -> APPROVED
+        and 400, leaving the confirmation card on "执行中..." even though the
+        note had already been written.
+        """
+
+        def fake_deepseek(messages, model="deepseek-v4-flash", max_tokens=1200):
+            return json.dumps(
+                {
+                    "reply": "记一条笔记",
+                    "actions": [{"type": "add_note", "data": {"content": "幂等笔记", "bookId": "book-1"}}],
+                },
+                ensure_ascii=False,
+            )
+
+        app_server.call_deepseek = fake_deepseek
+        _, chat_payload = self.request_json(
+            "POST",
+            "/api/chat",
+            {"message": "记笔记", "bookId": "book-1"},
+            token=self.token,
+        )
+        action_id = chat_payload["actions"][0]["id"]
+
+        first_status, first_payload = self.request_json(
+            "POST",
+            f"/api/agent-actions/{action_id}/approve",
+            token=self.token,
+        )
+        self.assertEqual(first_status, 200)
+        self.assertEqual(first_payload["action"]["status"], "EXECUTED")
+
+        retry_status, retry_payload = self.request_json(
+            "POST",
+            f"/api/agent-actions/{action_id}/approve",
+            token=self.token,
+        )
+
+        self.assertEqual(retry_status, 200)
+        self.assertTrue(retry_payload["ok"])
+        self.assertEqual(retry_payload["action"]["status"], "EXECUTED")
+        self.assertIn("stateVersion", retry_payload)
+        # The retry must not execute the action a second time.
+        retry_notes = [q for q in retry_payload["state"]["quotes"] if q.get("content") == "幂等笔记"]
+        self.assertEqual(len(retry_notes), 1)
+        notes = [q for q in self.load_state()["quotes"] if q.get("content") == "幂等笔记"]
+        self.assertEqual(len(notes), 1)
+
     def test_reject_action_transitions_without_state_mutation(self):
         def fake_deepseek(messages, model="deepseek-v4-flash", max_tokens=1200):
             return json.dumps(

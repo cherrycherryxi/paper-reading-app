@@ -3,6 +3,12 @@
   // headers or a delta) arrives within this window, abort the fetch so the
   // reader stops hanging on a silently half-closed connection.
   const STREAM_IDLE_TIMEOUT_MS = 30000;
+  // bug-615: bound the approve request. When the success response is lost
+  // (iOS suspends the tab, flaky mobile network) fetch can hang forever and
+  // the confirmation card would sit on "执行中...". The backend treats a
+  // re-approve of an already-EXECUTED action as idempotent success, so the
+  // user can safely retry after the timeout.
+  const APPROVE_TIMEOUT_MS = 30000;
 
   const els = {
     messages: document.querySelector("#chatMessages"),
@@ -997,6 +1003,9 @@
         confirmBtn.disabled = false;
         cancelBtn.disabled = false;
         handled = false;
+        if (e?.code === "approve_timeout") {
+          window.paperReadingApp.showToast?.(e.message);
+        }
       }
     }
 
@@ -1054,6 +1063,21 @@
     }
   }
 
+  // bug-615: AbortSignal.timeout needs no global timer and is supported by
+  // iOS Safari 16.4+. Fall back to AbortController where it is missing;
+  // runtimes with neither simply keep the old unbounded behavior.
+  function createApproveTimeoutSignal() {
+    if (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function") {
+      return AbortSignal.timeout(APPROVE_TIMEOUT_MS);
+    }
+    if (typeof AbortController === "function") {
+      const controller = new AbortController();
+      setTimeout(() => controller.abort(), APPROVE_TIMEOUT_MS);
+      return controller.signal;
+    }
+    return undefined;
+  }
+
   // 问题2修复：state/createId/syncState/render/showToast 都通过 window.paperReadingApp 访问
   async function approveAction(action) {
     if (!action?.id) {
@@ -1061,7 +1085,22 @@
     }
     const app = window.paperReadingApp;
     const selectedBookId = activeBookId();
-    const result = await app.apiFetch(`/api/agent-actions/${action.id}/approve`, { method: "POST" }, true);
+    const timeoutSignal = createApproveTimeoutSignal();
+    const options = { method: "POST" };
+    if (timeoutSignal) {
+      options.signal = timeoutSignal;
+    }
+    let result;
+    try {
+      result = await app.apiFetch(`/api/agent-actions/${action.id}/approve`, options, true);
+    } catch (error) {
+      if (timeoutSignal?.aborted) {
+        const timeoutError = new Error("请求超时，操作可能已执行，请刷新确认");
+        timeoutError.code = "approve_timeout";
+        throw timeoutError;
+      }
+      throw error;
+    }
     if (result?.state) {
       const currentState = app.getState();
       Object.assign(currentState, result.state);
