@@ -1,5 +1,5 @@
 // OPT-109: cross-page OCR — when two images are loaded, fast OCR runs serially on
-// both and concatenates the recognised text with a blank line separator.
+// both, keeping their visual lines independent of paragraph reflow.
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -204,10 +204,26 @@ test("two images: sentence split across the page boundary joins seamlessly (no b
   );
   assert.deepEqual(
     Array.from(ocrSel.rows, (row) => row.dataset.section),
-    ["0", "0", "0", "0"],
-    "split-across-pages paragraph stays in one section (page 1 last line + page 2 first line merged)",
+    ["0", "0", "0", "1", "1"],
+    "the editor keeps separate sections even though the final paragraph is continuous",
   );
-  assert.equal(ocrSel.rows[2].input.value, "……正常和可以接受，或者根本无法被看见，直接隐形。", "torn sentence must sit on one merged visual line");
+  assert.equal(ocrSel.rows[2].input.value, "……正常和");
+  assert.equal(ocrSel.rows[3].input.value, "可以接受，或者根本无法被看见，直接隐形。");
+  const firstLineOnPage2 = ocrSel.rows[3].input;
+  firstLineOnPage2.classList = { contains: (name) => name === "ocr-line-selector__input" };
+  firstLineOnPage2.value = "可以接受。";
+  ocrSel.oninput({ target: firstLineOnPage2 });
+  assert.equal(ocrSel.rows[2].input.value, "……正常和", "editing page 2 does not change page 1");
+  assert.equal(quoteContent.value, "第一页第一行。第一页第二行。……正常和可以接受。第二页第二行。");
+});
+
+test("two images: one recognized line per page produces two editable rows", async () => {
+  const { hooks, ocrSel, quoteContent } = createHarness({ firstText: "前半句", secondText: "后半句。" });
+  await hooks.runOcrFromImage("fast");
+
+  assert.equal(ocrSel.hidden, false);
+  assert.deepEqual(ocrSel.rows.map((row) => row.input.value), ["前半句", "后半句。"]);
+  assert.equal(quoteContent.value, "前半句后半句。");
 });
 
 test("two images: status text reflects two-page completion", async () => {

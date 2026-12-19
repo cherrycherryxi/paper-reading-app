@@ -1,9 +1,9 @@
 // OPT-055: 快速 OCR 行级编辑/删除面板
-// When OCR finishes with ≥3 non-empty lines, show a per-line panel. Each line is
+// When OCR finishes with ≥2 non-empty lines, show a per-line panel. Each line is
 // an editable input (trim partial content within a line) with a ✕ to delete the
 // whole line. The recognized text is reflowed into the content textarea as a
 // CONTINUOUS paragraph (physical line breaks removed) — both on initial render
-// and after any edit/delete. The panel auto-hides only when every row is removed.
+// and after any edit/delete. After deleting the last row, the panel remains visible so it can be undone.
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -181,11 +181,11 @@ globalThis.__testHooks = {
 
 // ── Tests ───────────────────────────────────────────────────────────────────
 
-test("renderOcrLineSelector: hidden when fewer than 3 lines", () => {
+test("renderOcrLineSelector: two recognized lines are editable", () => {
   const { hooks, ocrLineSelectorEl } = createHarness();
   hooks.renderOcrLineSelector("第一行\n第二行");
-  assert.equal(ocrLineSelectorEl.hidden, true, "selector hidden for 2-line text");
-  assert.equal(ocrLineSelectorEl.innerHTML, "", "innerHTML cleared");
+  assert.equal(ocrLineSelectorEl.hidden, false);
+  assert.deepEqual(ocrLineSelectorEl._rows.map(({ value }) => value), ["第一行", "第二行"]);
 });
 
 test("renderOcrLineSelector: hidden for empty string", () => {

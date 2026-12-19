@@ -10,7 +10,7 @@ const vm = require("node:vm");
 
 const appSource = fs.readFileSync(path.join(__dirname, "..", "..", "app.js"), "utf8");
 
-const RECOGNIZED = "第一行内容\n第二行内容\n第三行内容\n第四行内容";
+const RECOGNIZED = "第一行内容\n第二行内容";
 
 function fieldStub(value = "") {
   return { value, dataset: {} };
@@ -153,8 +153,8 @@ test("fast OCR shows the line panel and reflows content to a continuous paragrap
   await hooks.runOcrFromImage("fast");
 
   assert.equal(ocrSel.hidden, false, "panel must be VISIBLE after 快速识别 (regression: it disappeared)");
-  assert.equal(ocrSel._rows.length, 4, "one editable row per recognized line");
-  assert.equal(quoteContent.value, "第一行内容第二行内容第三行内容第四行内容", "content reflowed continuous, no newlines");
+  assert.equal(ocrSel._rows.length, 2, "one editable row per recognized line");
+  assert.equal(quoteContent.value, "第一行内容第二行内容", "content reflowed continuous, no newlines");
   assert.ok(!quoteContent.value.includes("\n"), "no physical line breaks");
 });
 

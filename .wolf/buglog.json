@@ -11097,6 +11097,70 @@
       "related_bugs": [],
       "occurrences": 3,
       "last_seen": "2026-12-13T21:40:00+08:00"
+    },
+    {
+      "id": "bug-617",
+      "priority": "P2",
+      "status": "fixed",
+      "title": "已读完的书新增摘抄时自动填入该书末页",
+      "timestamp": "2026-12-19T16:10:29Z",
+      "fixed_at": "2026-12-19T16:10:29Z",
+      "error_message": "已读完的书新增摘抄时自动填入该书末页",
+      "file": "app.js",
+      "root_cause": "quotePagePrefill 只看 currentPage，未排除已读完的书。",
+      "fix": "已读完默认留空，已有进度的未读完书仍预填；测试书卡入口与共用规则。",
+      "tags": [
+        "quote",
+        "page-prefill"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-12-19T16:10:29Z"
+    },
+    {
+      "id": "bug-618",
+      "priority": "P2",
+      "status": "fixed",
+      "title": "照片只有两行文字时，快速识别后不显示逐行编辑",
+      "timestamp": "2026-12-19T16:10:29Z",
+      "fixed_at": "2026-12-19T16:10:29Z",
+      "error_message": "照片只有两行文字时，快速识别后不显示逐行编辑",
+      "file": "app.js",
+      "root_cause": "renderOcrLineSelector 要求至少三行；两行识别成功但面板被隐藏。",
+      "fix": "允许两行打开逐行编辑；保留零/单行处理，覆盖快速识别入口。",
+      "tags": [
+        "ocr",
+        "fast-ocr",
+        "line-editor"
+      ],
+      "related_bugs": [
+        "bug-602"
+      ],
+      "occurrences": 1,
+      "last_seen": "2026-12-19T16:10:29Z"
+    },
+    {
+      "id": "bug-619",
+      "priority": "P2",
+      "status": "fixed",
+      "title": "跨页快速识别把第 2 页首行和第 1 页末行合成一个编辑框",
+      "timestamp": "2026-12-19T16:10:29Z",
+      "fixed_at": "2026-12-19T16:10:29Z",
+      "error_message": "跨页快速识别把第 2 页首行和第 1 页末行合成一个编辑框",
+      "file": "app.js",
+      "root_cause": "runOcrFromImage 先按句末标点合并字符串再渲染，跨页半句的物理行边界在进入编辑器前消失。",
+      "fix": "逐页输入渲染，分开编辑；只有回写正文才在跨页未完句处无缝衔接。覆盖跨页编辑及短页共两行。",
+      "tags": [
+        "ocr",
+        "fast-ocr",
+        "cross-page"
+      ],
+      "related_bugs": [
+        "bug-602",
+        "bug-618"
+      ],
+      "occurrences": 1,
+      "last_seen": "2026-12-19T16:10:29Z"
     }
   ]
 }

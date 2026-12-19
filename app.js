@@ -3029,9 +3029,8 @@ async function uploadBookImageIfNeeded() {
   return uploadBookCoverImage(pendingBookImage);
 }
 
-// 把面板里保留的行拼回正文：同一段内去掉 OCR 的物理换行，但保留原文空行。
-// 这样两张照片的页间空行（以及原文段落）不会在编辑面板回写时丢失。
-function rebuildQuoteContentFromOcrPanel(sel) {
+// 物理行在面板中独立编辑；回写正文时只保留段落换行，跨页未完句仍可衔接。
+function rebuildQuoteContentFromOcrPanel(sel, continuousBoundary = null) {
   const sections = new Map();
   Array.from(sel.querySelectorAll(".ocr-line-selector__input")).forEach((el) => {
     const value = el.value.trim();
@@ -3041,9 +3040,15 @@ function rebuildQuoteContentFromOcrPanel(sel) {
     sections.get(section).push(value);
   });
   if (els.quoteContent) {
-    els.quoteContent.value = Array.from(sections.values())
-      .map((parts) => parts.join(""))
-      .join("\n\n");
+    let content = "";
+    let previousSection = null;
+    for (const [section, parts] of sections) {
+      const continues = continuousBoundary?.from === previousSection && continuousBoundary?.to === section;
+      if (previousSection !== null && !continues) content += "\n\n";
+      content += parts.join("");
+      previousSection = section;
+    }
+    els.quoteContent.value = content;
   }
 }
 
@@ -3054,31 +3059,37 @@ function autoGrowOcrInput(el) {
   el.style.height = `${el.scrollHeight}px`;
 }
 
-function renderOcrLineSelector(text) {
+function renderOcrLineSelector(text, secondPageText = "") {
   const sel = els.ocrLineSelector;
   if (!sel) return;
   let lastDeletedLine = null;
   let section = 0;
-  let sawContent = false;
   const lines = [];
-  String(text || "").split("\n").forEach((rawLine) => {
-    const line = rawLine.trim();
-    if (!line) {
-      if (sawContent) section += 1;
-      return;
+  const appendPage = (pageText) => {
+    const page = String(pageText || "").trim();
+    if (!page) return;
+    if (lines.length) section += 1;
+    for (const rawLine of page.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (line) lines.push({ line, section });
+      else section += 1;
     }
-    sawContent = true;
-    lines.push({ line, section });
-  });
-  if (lines.length < 3) {
-    sel.hidden = true;
-    sel.innerHTML = "";
-    sel.onclick = null;
-    sel.oninput = null;
+  };
+  appendPage(text);
+  const firstPageLineCount = lines.length;
+  appendPage(secondPageText);
+  const hasPageBoundary = firstPageLineCount > 0 && firstPageLineCount < lines.length;
+  const continuousBoundary = hasPageBoundary && !endsWithSentencePunctuation(text)
+    ? { from: String(lines[firstPageLineCount - 1].section), to: String(lines[firstPageLineCount].section) }
+    : null;
+  if (lines.length < 2) {
+    hideOcrLineSelector();
     return;
   }
+  const rebuildContent = () => rebuildQuoteContentFromOcrPanel(sel, continuousBoundary);
+  const reviewHint = hasPageBoundary ? "两页分别编辑，可修改或删除" : "可继续编辑或删除";
   sel.hidden = false;
-  const header = `<div class="ocr-line-selector__header"><p class="ocr-line-selector__hint">整页全文已识别 ${lines.length} 行——可直接修改，或点 ✕ 删除；会保留两页分段：</p><button type="button" class="ocr-line-selector__undo" hidden>撤销删除</button></div>`;
+  const header = `<div class="ocr-line-selector__header"><p class="ocr-line-selector__hint">已识别 ${lines.length} 行（${reviewHint}）：</p><button type="button" class="ocr-line-selector__undo" hidden>撤销删除</button></div>`;
   const items = lines
     .map(
       ({ line, section: sectionId }, i) =>
@@ -3088,26 +3099,27 @@ function renderOcrLineSelector(text) {
   sel.innerHTML = header + items;
   // textarea 单行起步，按内容撑高——长行不再被裁，整句可见可编辑。
   sel.querySelectorAll(".ocr-line-selector__input").forEach(autoGrowOcrInput);
-  // 初始就去掉 OCR 的物理换行，同时保留页间/段落间空行。
-  rebuildQuoteContentFromOcrPanel(sel);
+  // 初始回写就去掉 OCR 物理换行，同时保留需要的段落空行。
+  rebuildContent();
   // 行内编辑：任意一行改动即实时同步正文，并随内容增减重新撑高。
   sel.oninput = (e) => {
     if (!e.target?.classList?.contains?.("ocr-line-selector__input")) return;
     autoGrowOcrInput(e.target);
-    rebuildQuoteContentFromOcrPanel(sel);
+    rebuildContent();
   };
   sel.onclick = (e) => {
     const undoTarget = e.target.closest(".ocr-line-selector__undo");
     if (undoTarget && lastDeletedLine) {
       const rows = Array.from(sel.querySelectorAll(".ocr-line-selector__row"));
-      const nextRow = rows[lastDeletedLine.index];
-      if (nextRow) nextRow.before(lastDeletedLine.row);
+      // Restore before the original next element, which can be a page divider.
+      const nextElement = lastDeletedLine.nextElement ?? rows[lastDeletedLine.index];
+      if (nextElement) nextElement.before(lastDeletedLine.row);
       else sel.appendChild(lastDeletedLine.row);
       lastDeletedLine = null;
       undoTarget.hidden = true;
-      rebuildQuoteContentFromOcrPanel(sel);
+      rebuildContent();
       const hint = sel.querySelector(".ocr-line-selector__hint");
-      if (hint) hint.textContent = `已保留 ${sel.querySelectorAll(".ocr-line-selector__row").length} 行（保留两页分段，可继续编辑或删除）：`;
+      if (hint) hint.textContent = `已保留 ${sel.querySelectorAll(".ocr-line-selector__row").length} 行（${reviewHint}）：`;
       return;
     }
     const btn = e.target.closest(".ocr-line-selector__del");
@@ -3116,14 +3128,15 @@ function renderOcrLineSelector(text) {
     if (row) {
       lastDeletedLine = {
         row,
+        nextElement: row.nextElementSibling,
         index: Array.from(sel.querySelectorAll(".ocr-line-selector__row")).indexOf(row),
       };
       row.remove();
     }
-    rebuildQuoteContentFromOcrPanel(sel);
+    rebuildContent();
     const remaining = sel.querySelectorAll(".ocr-line-selector__row").length;
     const hint = sel.querySelector(".ocr-line-selector__hint");
-    if (hint) hint.textContent = `已保留 ${remaining} 行（保留两页分段，可继续编辑或删除）：`;
+    if (hint) hint.textContent = `已保留 ${remaining} 行（${reviewHint}）：`;
     const undoButton = sel.querySelector(".ocr-line-selector__undo");
     if (undoButton) undoButton.hidden = !lastDeletedLine;
   };
@@ -4250,11 +4263,11 @@ async function shareReadingInsightsCard() {
 }
 
 // OPT-095: 新建摘抄默认填当前阅读页——摘抄记的通常就是「正在读的这一页」，
-// 与「记录阅读」用 currentPage+1（下一页起读）不同，这里不 +1。无书或尚未开
-// 读（currentPage 为 0）则留空。
+// 与「记录阅读」用 currentPage+1（下一页起读）不同，这里不 +1。
+// 已读完后补录摘抄可能来自任意页，不能拿末页猜测；无阅读进度也留空。
 function quotePagePrefill(bookId) {
   const book = state.books.find((b) => b.id === bookId);
-  return book && book.currentPage > 0 ? book.currentPage : "";
+  return book && book.status !== "finished" && book.currentPage > 0 ? book.currentPage : "";
 }
 
 function openNewQuoteForBook(bookId) {
@@ -6060,17 +6073,14 @@ async function runOcrFromImage(engine = "fast") {
               body: upload2.body,
             }, true);
             if (data2.state) state = normalizeStateShape(data2.state);
-            const text2 = String(data2.recognizedText || "");
+            const text2 = String(data2.recognizedText || "").trim();
             if (text2) {
               const firstPageText = guardPass ? recognized : currentVal;
-              // 跨页拼接：照片常把同一段（甚至同一句）裁到两页上，页边界
-              // 不一定是段落边界。页 1 末行是完整句子（以句末标点结尾）才
-              // 插空行分段；若句子被裁断（无句末标点）则无缝衔接，否则句子
-              // 中间会出现空白段（用户每次都要手动删）。
+              // 两页原始行分别传给编辑面板，正文是否跨页连句在回写时决定。
+              // 若只有第二页识别到一行、面板不显示，也要保留识别结果。
               const pageBreak = endsWithSentencePunctuation(firstPageText) ? "\n\n" : "";
-              const merged = [firstPageText, text2].filter(Boolean).join(pageBreak);
-              els.quoteContent.value = merged;
-              renderOcrLineSelector(merged);
+              els.quoteContent.value = [firstPageText, text2].filter(Boolean).join(pageBreak);
+              renderOcrLineSelector(firstPageText, text2);
               didSecondPage = true;
             }
           } catch (e2) {

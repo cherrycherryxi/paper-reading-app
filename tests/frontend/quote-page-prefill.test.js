@@ -134,3 +134,14 @@ test("OPT-095: quotePagePrefill() does not add +1 (records the current page, not
   assert.equal(h.quotePagePrefill("b1"), 42, "quote page equals currentPage, unlike session startPage");
   assert.equal(h.quotePagePrefill("missing"), "", "unknown book yields a blank page");
 });
+
+
+test("new quote for a finished book does not guess the page from its final reading progress", () => {
+  const h = createHarness();
+  h.setBooks([{ id: "b1", title: "T", status: "finished", currentPage: 171, totalPages: 171 }]);
+
+  h.openNewQuoteForBook("b1");
+
+  assert.equal(h.pageInput.value, "");
+  assert.equal(h.quotePagePrefill("b1"), "", "the last-book shortcut uses the same rule");
+});
