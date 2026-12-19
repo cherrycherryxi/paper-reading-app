@@ -20,6 +20,8 @@ venv/
 # Secrets
 .env
 .env.local
+.env.bak
+.env.bak.*
 
 # IDE / OS
 .DS_Store

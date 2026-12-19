@@ -742,6 +742,48 @@ function renderManageTagsList() {
     .join("");
 }
 
+let customQuoteTagDeletePending = false;
+async function handleCustomQuoteTagDelete(event) {
+  const btn = event.target?.closest?.("[data-delete-custom-tag]");
+  const tag = btn?.dataset.deleteCustomTag;
+  if (!tag || customQuoteTagDeletePending) return;
+
+  const tags = getCustomQuoteTags();
+  if (!tags.includes(tag)) return;
+  const nextTags = tags.filter((t) => t !== tag);
+  const userId = currentUser?.id;
+  customQuoteTagDeletePending = true;
+  btn.disabled = true;
+  try {
+    if (userId) {
+      // Keep both the visible tags and the local mirror intact until the server replies.
+      const result = await persistStateSnapshot({ ...state, customQuoteTags: nextTags });
+      if (currentUser?.id !== userId) return;
+      // On conflict persistence already adopted the server copy. Mirror it too,
+      // so a stale local list cannot reintroduce tags during the next login.
+      try {
+        localStorage.setItem(CUSTOM_QUOTE_TAGS_LS_KEY, JSON.stringify(getCustomQuoteTags()));
+      } catch { /* The server remains authoritative. */ }
+      renderManageTagsList();
+      renderQuoteTagPicker(selectedQuoteTags);
+      if (result?.saved !== true || getCustomQuoteTags().includes(tag)) {
+        showToast("未确认移除标签，已显示服务器上的最新标签，请核对");
+        return;
+      }
+    } else {
+      localStorage.setItem(CUSTOM_QUOTE_TAGS_LS_KEY, JSON.stringify(nextTags));
+      renderManageTagsList();
+      renderQuoteTagPicker(selectedQuoteTags);
+    }
+    showToast(`已把「${tag}」移出推荐，已打的卡片不受影响`);
+  } catch {
+    if (currentUser?.id === userId) showToast("未能确认移除标签，请重试");
+  } finally {
+    btn.disabled = false;
+    customQuoteTagDeletePending = false;
+  }
+}
+
 function renderQuoteTagPicker(initialTags) {
   selectedQuoteTags = [...(initialTags || [])];
   _syncQuoteTagsInput();
@@ -1221,6 +1263,10 @@ function setAuthToken(token) {
 
 async function syncState() {
   if (!currentUser?.id) return;
+  return persistStateSnapshot(state);
+}
+
+async function persistStateSnapshot(nextState) {
   try {
     const data = await apiFetch(
       "/api/state",
@@ -1230,7 +1276,7 @@ async function syncState() {
           "Content-Type": "application/json",
           "X-State-Version": stateVersion,
         },
-        body: JSON.stringify(state),
+        body: JSON.stringify(nextState),
       },
       true
     );
@@ -7020,16 +7066,7 @@ function bindEvents() {
     renderManageTagsList();
     els.manageTagsDialog?.showModal?.();
   });
-  els.manageTagsList?.addEventListener("click", (event) => {
-    const btn = event.target?.closest?.("[data-delete-custom-tag]");
-    if (!btn) return;
-    const tag = btn.dataset.deleteCustomTag;
-    if (!tag) return;
-    saveCustomQuoteTags(getCustomQuoteTags().filter((t) => t !== tag));
-    renderManageTagsList();
-    renderQuoteTagPicker(selectedQuoteTags); // 同步当前打开的摘抄表单的推荐与「管理」按钮显隐
-    showToast(`已把「${tag}」移出推荐，已打的卡片不受影响`);
-  });
+  els.manageTagsList?.addEventListener("click", handleCustomQuoteTagDelete);
   els.registerForm?.addEventListener("submit", (event) => {
     event.preventDefault();
     const btn = els.registerForm.querySelector('[type="submit"]');
