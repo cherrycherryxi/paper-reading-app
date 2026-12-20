@@ -835,11 +835,12 @@
       const excerpts = records(entries.filter((item) => !item.kind || item.kind === "quote"));
       const notes = records(entries.filter((item) => item.kind === "note"));
       add("excerpt", "本书摘抄（" + excerpts.length + " 条）", listing(excerpts));
-      add("notes", "本书笔记（" + notes.length + " 条）", [
+      const bookNotes = [
         field("书籍备注", book.notes),
         field(book.reviewIsAi ? "AI 起草的读后感" : "读后感", book.review),
-        listing(notes),
-      ].filter(Boolean).join("\n\n"));
+      ].filter(Boolean);
+      add("notes", "本书笔记与读后感（" + (notes.length + bookNotes.length) + " 项）",
+        [...bookNotes, listing(notes)].filter(Boolean).join("\n\n"));
     }
     const turns = (messages || []).filter((item) => (
       (item?.role === "user" || item?.role === "assistant") && typeof item.content === "string" && item.content.trim()
@@ -869,11 +870,43 @@
     ].join("\n\n") + "\n";
   }
 
+  function copyHandoffTextLegacy(dialog, text) {
+    if (typeof document.execCommand !== "function") return false;
+    const previousFocus = document.activeElement;
+    const input = document.createElement("textarea");
+    input.value = text;
+    input.readOnly = true;
+    input.tabIndex = -1;
+    // Keep the temporary selection inside the modal; the rest of the page
+    // is inert. Read-only prevents Safari from bringing up the keyboard.
+    input.style.cssText = "position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;pointer-events:none";
+    dialog.appendChild(input);
+    try {
+      input.focus({ preventScroll: true });
+      input.select();
+      input.setSelectionRange(0, input.value.length);
+      return document.execCommand("copy") === true;
+    } catch (_) {
+      return false;
+    } finally {
+      input.remove();
+      previousFocus?.focus({ preventScroll: true });
+    }
+  }
+
   function bindChatGptHandoff() {
     const trigger = document.querySelector("#chatGptHandoffBtn");
     const dialog = document.querySelector("#chatGptHandoffDialog");
     if (!trigger || !dialog || typeof dialog.showModal !== "function") return;
     const options = dialog.querySelector("#chatGptHandoffOptions");
+    const choices = dialog.querySelector("#chatGptHandoffChoices");
+    const title = dialog.querySelector("#chatGptHandoffTitle");
+    const appLink = dialog.querySelector("#chatGptHandoffApp");
+    // /open-app is an iOS/iPadOS Universal Link published by ChatGPT.
+    // Keep the web destination separate; don't guess whether the app is installed.
+    const appleMobile = /iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+      (/Mac/i.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+    appLink.hidden = !appleMobile;
     const preview = dialog.querySelector("#chatGptHandoffPreview");
     const info = dialog.querySelector("#chatGptHandoffInfo");
     const feedback = dialog.querySelector("#chatGptHandoffFeedback");
@@ -919,7 +952,7 @@
       packet = buildChatGptHandoff(state, scope, app.getChatHistoryForContext?.(scope), draft);
       if (!packet) return;
       snapshotContext = scopeKey;
-      options.textContent = "";
+      choices.textContent = "";
       chosen = new Set(packet.sections.map((section) => section.key));
       for (const section of packet.sections) {
         const label = document.createElement("label");
@@ -932,11 +965,12 @@
           renderPreview();
         });
         label.append(checkbox, section.label);
-        options.appendChild(label);
+        choices.appendChild(label);
       }
       options.hidden = packet.sections.length === 0;
       renderPreview();
       dialog.showModal();
+      title.focus({ preventScroll: true });
     });
 
     copy.addEventListener("click", async () => {
@@ -947,7 +981,11 @@
         ? (chosen.has("question") ? packet.question : "请先阅读附件里的 ReadJot 探讨资料与对话，再接续探讨。")
         : preview.value;
       try {
-        await navigator.clipboard.writeText(text);
+        if (typeof navigator.clipboard?.writeText === "function") {
+          await navigator.clipboard.writeText(text);
+        } else if (!copyHandoffTextLegacy(dialog, text)) {
+          throw new Error("Clipboard unavailable");
+        }
         if (!dialog.open || at !== revision) return;
         feedback.textContent = long ? "已复制。请记得在 ChatGPT 附上 Markdown。" : "已复制。打开 ChatGPT 后粘贴发送。";
       } catch (_) {
@@ -986,7 +1024,7 @@
       revision += 1;
       chosen.clear();
       preview.value = "";
-      options.textContent = "";
+      choices.textContent = "";
       info.textContent = "";
       feedback.textContent = "";
     });

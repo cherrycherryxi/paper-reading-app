@@ -5103,47 +5103,116 @@ body.is-admin .admin-only { display: revert; }
 .chat-gpt-handoff-btn {
   color: var(--color-ink);
 }
+#chatGptHandoffDialog {
+  overflow: hidden;
+}
 .chat-gpt-handoff {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100vh - 24px);
+  max-height: calc(100dvh - 24px);
+}
+.chat-gpt-handoff-header {
   display: grid;
-  gap: 10px;
+  grid-template-columns: minmax(0, 1fr) 44px;
+  align-items: start;
+  gap: 12px;
+  flex: 0 0 auto;
+  padding: 16px 16px 12px;
+  border-bottom: 1px solid var(--color-border);
 }
-.chat-gpt-handoff .section-head {
-  align-items: flex-start;
+.chat-gpt-handoff-header h2 {
+  margin: 0 0 4px;
 }
-.chat-gpt-handoff .section-head p,
+#chatGptHandoffTitle:focus {
+  outline: none;
+}
+#chatGptHandoffClose {
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  display: inline-grid;
+  place-items: center;
+}
+.chat-gpt-handoff-header p,
 .chat-gpt-handoff-info {
   margin: 0;
   font-size: 0.875rem;
   color: var(--color-ink-secondary);
 }
-.chat-gpt-handoff #chatGptHandoffOptions {
+.chat-gpt-handoff-body {
+  display: grid;
+  gap: 10px;
+  min-height: 0;
+  padding: 12px 16px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+#chatGptHandoffOptions {
+  min-width: 0;
   margin: 0;
-  padding: 4px 10px;
+  padding: 0 10px;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
+}
+#chatGptHandoffOptions legend {
+  padding: 0 4px;
+  font-weight: 650;
 }
 #chatGptHandoffOptions label {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   min-height: 44px;
+  cursor: pointer;
+}
+#chatGptHandoffOptions label + label {
+  border-top: 1px solid var(--color-border);
+}
+/* The global input reset makes unstyled checkboxes look like text fields. */
+#chatGptHandoffOptions input[type="checkbox"] {
+  appearance: auto;
+  -webkit-appearance: checkbox;
+  accent-color: var(--color-ink);
+  flex: 0 0 20px;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+#chatGptHandoffOptions input[type="checkbox"]:focus-visible {
+  outline: 2px solid var(--color-ink);
+  outline-offset: 2px;
+  box-shadow: none;
 }
 #chatGptHandoffPreview {
   width: 100%;
   resize: vertical;
   font-size: 16px;
 }
+.chat-gpt-handoff-footer {
+  display: grid;
+  gap: 8px;
+  flex: 0 0 auto;
+  padding: 10px 16px 14px;
+  border-top: 1px solid var(--color-border);
+}
 .chat-gpt-handoff-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 6px;
 }
-.chat-gpt-handoff-actions > * {
+.chat-gpt-handoff-actions > :not([hidden]) {
   min-height: 44px;
+  padding: 8px 12px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   text-decoration: none;
+}
+.chat-gpt-handoff-footer [role="status"]:empty {
+  display: none;
 }
 
 .chat-research-suggestion {

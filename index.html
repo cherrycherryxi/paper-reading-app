@@ -711,24 +711,33 @@
     </dialog>
 
     <dialog id="chatGptHandoffDialog" aria-labelledby="chatGptHandoffTitle">
-      <div class="dialog-form chat-gpt-handoff">
-        <header class="section-head">
+      <div class="chat-gpt-handoff">
+        <header class="chat-gpt-handoff-header">
           <div>
-            <h2 id="chatGptHandoffTitle">带上下文去 ChatGPT</h2>
-            <p>由你选择要带走的内容。ReadJot 不会自动上传或发送。</p>
+            <h2 id="chatGptHandoffTitle" tabindex="-1">带上下文去 ChatGPT</h2>
+            <p>勾选要带走的内容。ReadJot 不会自动上传或发送。</p>
           </div>
-          <button id="chatGptHandoffClose" class="button button-ghost button-small" type="button" autofocus>关闭</button>
+          <button id="chatGptHandoffClose" class="icon-btn" type="button" aria-label="关闭" title="关闭">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+          </button>
         </header>
-        <fieldset id="chatGptHandoffOptions"><legend>包含内容</legend></fieldset>
-        <p id="chatGptHandoffInfo" class="chat-gpt-handoff-info" aria-live="polite"></p>
-        <label for="chatGptHandoffPreview">发送前预览</label>
-        <textarea id="chatGptHandoffPreview" rows="8" readonly spellcheck="false"></textarea>
-        <div class="chat-gpt-handoff-actions">
-          <button id="chatGptHandoffCopy" class="button button-primary" type="button">复制上下文</button>
-          <button id="chatGptHandoffDownload" class="button button-ghost" type="button">下载 Markdown</button>
-          <a class="button button-ghost" href="https://chatgpt.com/" target="_blank" rel="noopener noreferrer">打开 ChatGPT ↗</a>
+        <div class="chat-gpt-handoff-body">
+          <fieldset id="chatGptHandoffOptions"><legend>带上这些内容</legend><div id="chatGptHandoffChoices"></div></fieldset>
+          <p id="chatGptHandoffInfo" class="chat-gpt-handoff-info" aria-live="polite"></p>
+          <label for="chatGptHandoffPreview">发送前预览</label>
+          <textarea id="chatGptHandoffPreview" rows="6" readonly spellcheck="false"></textarea>
         </div>
-        <p id="chatGptHandoffFeedback" class="chat-gpt-handoff-info" role="status"></p>
+        <footer class="chat-gpt-handoff-footer">
+          <div class="chat-gpt-handoff-actions">
+            <button id="chatGptHandoffCopy" class="button button-primary" type="button">复制上下文</button>
+            <button id="chatGptHandoffDownload" class="button button-ghost" type="button">下载 Markdown</button>
+          </div>
+          <div class="chat-gpt-handoff-actions">
+            <a id="chatGptHandoffApp" class="button button-ghost" href="https://chatgpt.com/open-app" rel="noreferrer" hidden>打开 ChatGPT App ↗</a>
+            <a class="button button-ghost" href="https://chatgpt.com/" target="_blank" rel="noopener noreferrer">打开网页版 ↗</a>
+          </div>
+          <p id="chatGptHandoffFeedback" class="chat-gpt-handoff-info" role="status"></p>
+        </footer>
       </div>
     </dialog>
 
