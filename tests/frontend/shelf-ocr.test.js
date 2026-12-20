@@ -189,7 +189,7 @@ test("OPT-126: 忙碌态样式存在（dim + wait 光标 + spinner）", () => {
 test("confirmShelfOcr：只加入勾选的书，用选定的状态", async () => {
   const h = createHarness();
   h.setState({ books: [], quotes: [], sessions: [], connections: [] });
-  h.setSyncState(async () => {});
+  h.setSyncState(async (changes) => { h.setState({ ...h.getState(), ...changes }); return { saved: true }; });
   h.setCandidates([
     { title: "谈美", author: "朱光潜", confidence: 0.9, duplicate: false, checked: true },
     { title: "不要这本", author: "", confidence: 0.4, duplicate: false, checked: false },
@@ -210,7 +210,7 @@ test("confirmShelfOcr：只加入勾选的书，用选定的状态", async () =>
 test("confirmShelfOcr：用户改过的书名会被采用", async () => {
   const h = createHarness();
   h.setState({ books: [], quotes: [], sessions: [], connections: [] });
-  h.setSyncState(async () => {});
+  h.setSyncState(async (changes) => { h.setState({ ...h.getState(), ...changes }); return { saved: true }; });
   // 模拟用户把模型拆错的副标题改成正确书名
   h.setCandidates([{ title: "重走", author: "杨潇", confidence: 0.6, duplicate: false, checked: true }]);
 
@@ -226,7 +226,7 @@ test("confirmShelfOcr：勾选项与已有书重名时跳过，不产生重复",
     books: [{ id: "b1", title: "蛙", author: "莫言", tags: [] }],
     quotes: [], sessions: [], connections: [],
   });
-  h.setSyncState(async () => {});
+  h.setSyncState(async (changes) => { h.setState({ ...h.getState(), ...changes }); return { saved: true }; });
   // 用户手动勾上了一本已存在的书
   h.setCandidates([
     { title: "蛙", author: "莫言", confidence: 0.9, duplicate: true, checked: true },
@@ -418,4 +418,21 @@ test("isSameBook：任意括号国籍标记都要剥离 + 译名逐节缩写视�
   assert.equal(h.isSameBook("某书", "金", "某书", "金庸"), false);
   assert.equal(h.isSameBook("某书", "[美] 丹·布朗", "某书", "[美] 丹尼尔·格林"), false);
   assert.equal(h.isSameBook("到灯塔去", "[英] 弗吉尼亚·伍尔夫", "到灯塔去", "[英] 伦纳德·伍尔夫"), false);
+});
+
+
+test("confirmShelfOcr：网络失败不写入本地书单，保留勾选并能重试", async () => {
+  const h = createHarness();
+  h.setState({ books: [], quotes: [], sessions: [], connections: [] });
+  h.setCandidates([{ title: "待保存", author: "", checked: true }]);
+  h.els.shelfOcrDialog.open = true;
+  h.setSyncState(async () => { throw new Error("offline"); });
+  await h.confirmShelfOcr();
+  assert.equal(h.getState().books.length, 0);
+  assert.equal(h.getCandidates()[0].checked, true);
+  assert.equal(h.els.shelfOcrDialog.open, true);
+  assert.match(h.toasts.at(-1), /可重试/);
+  h.setSyncState(async (changes) => { h.setState({ ...h.getState(), ...changes }); return { saved: true }; });
+  await h.confirmShelfOcr();
+  assert.equal(h.getState().books.length, 1);
 });

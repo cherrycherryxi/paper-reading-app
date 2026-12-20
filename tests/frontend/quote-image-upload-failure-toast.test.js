@@ -124,3 +124,18 @@ test("编辑已有摘抄时图片上传失败，更新 toast 也反映照片未�
   assert.ok(t.includes("图片上传失败"), `最终 toast 应含「图片上传失败」，实际: ${t}`);
   assert.ok(t.includes("摘抄已更新"), `编辑路径应含「摘抄已更新」，实际: ${t}`);
 });
+
+
+test("a rejected quote save does not close or clear the draft", async () => {
+  const { hooks, toasts } = createHarness();
+  let closed = false, reset = false;
+  hooks.setUploadQuoteImage(async () => "");
+  hooks.setCloseDialog(() => { closed = true; });
+  hooks.setResetQuoteDraft(() => { reset = true; });
+  hooks.setSyncState(async () => ({ saved: false, reason: "state_conflict" }));
+  await hooks.addQuote(newForm([["bookId", "b1"], ["content", "仍可恢复的摘抄"]]));
+  assert.equal(closed, false);
+  assert.equal(reset, false);
+  assert.ok(!toasts.some((text) => text.includes("已保存")));
+  assert.match(toasts.at(-1), /未保存/);
+});

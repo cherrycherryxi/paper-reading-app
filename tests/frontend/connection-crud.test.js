@@ -81,6 +81,7 @@ globalThis.__hooks = {
   setState(v) { state = v; },
   setCurrentUser(v) { currentUser = v; },
   setAuth(v) { authToken = v; },
+  setVersion(v) { stateVersion = v; },
   setKindFilter(v) { selectedConnectionKindFilter = v; },
   getState() { return state; },
   toasts: __toasts,
@@ -372,4 +373,46 @@ test("OPT-171: rendering defensively ignores string tags in an unnormalized stat
   h.els.connectionSearch.value = "坏标签";
   assert.doesNotThrow(() => h.renderConnections());
   assert.match(h.els.connectionsList.innerHTML, /当前筛选条件下没有关联/);
+});
+
+
+test("association write sends only connections when a server version is known", async () => {
+  const serverState = { ...emptyState(), books: twoBooks(), quotes: [{ id: "q", bookId: "b1", content: "untouched" }] };
+  const h = createHarness(async (_url, options) => {
+    assert.equal(options.headers["X-State-Version"], "v-before");
+    const sent = JSON.parse(options.body);
+    assert.deepEqual(Object.keys(sent), ["connections"]);
+    return {
+      ok: true, status: 200, headers: { get: () => "application/json" },
+      json: async () => ({ state: { ...serverState, ...sent }, stateVersion: "v-after" }),
+    };
+  });
+  loggedIn(h, serverState);
+  h.setVersion("v-before");
+  await h.addConnection(form({ sourceId: "b1", targetId: "b2", thought: "only one collection sent" }));
+  assert.equal(h.getState().quotes.length, 1);
+  assert.ok(h.toasts.includes("关联已保存"));
+});
+
+test("association retry after an uncertain response uses the same ID", async () => {
+  const serverState = { ...emptyState(), books: twoBooks() };
+  const ids = [];
+  const h = createHarness(async (_url, options) => {
+    const sent = JSON.parse(options.body);
+    ids.push(sent.connections[0].id);
+    if (ids.length === 1) throw new TypeError("connection dropped");
+    return {
+      ok: true, status: 200, headers: { get: () => "application/json" },
+      json: async () => ({ state: { ...serverState, ...sent }, stateVersion: "v-after" }),
+    };
+  });
+  loggedIn(h, serverState);
+  h.setVersion("v-before");
+  const values = form({ sourceId: "b1", targetId: "b2", thought: "retry me" });
+  await h.addConnection(values);
+  assert.equal(h.getState().connections.length, 0);
+  await h.addConnection(values);
+  assert.equal(ids.length, 2);
+  assert.equal(ids[0], ids[1]);
+  assert.equal(h.getState().connections.length, 1);
 });

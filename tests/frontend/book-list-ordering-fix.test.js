@@ -180,7 +180,7 @@ globalThis.__testHooks = {
     pendingBookEditImage = value;
   },
   setSyncState(fn) {
-    syncState = fn;
+    syncState = async (changes) => { state = { ...state, ...changes }; await fn(); return { saved: true }; };
   },
   setRender(fn) {
     render = fn;

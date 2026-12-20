@@ -14,6 +14,7 @@ const appSource = fs.readFileSync(path.join(__dirname, "..", "..", "app.js"), "u
 
 function createElementStub(tagName = "div") {
   let innerHTML = "";
+  const descendants = new Map();
   const stub = {
     tagName: tagName.toUpperCase(),
     className: "", textContent: "", value: "", open: false, hidden: false,
@@ -27,7 +28,10 @@ function createElementStub(tagName = "div") {
     removeEventListener() {},
     // openConnectionDialog does `form.querySelector('[name="thought"]').value = ""`,
     // so querySelector must return a settable stub, not null.
-    querySelector() { return createElementStub(); },
+    querySelector(selector) {
+      if (!descendants.has(selector)) descendants.set(selector, createElementStub());
+      return descendants.get(selector);
+    },
     querySelectorAll() { return []; },
     showModal() { this.open = true; },
     close() { this.open = false; },
@@ -66,8 +70,14 @@ function createHarness() {
 render = function () {};
 activateTab = function () {};
 showToast = function () {};
+let lastConfirm;
+showConfirmDialog = function (config) { lastConfirm = config; };
 globalThis.__hooks = {
   openConnectionDialog,
+  requestCloseConnectionDialog,
+  getForm() { return els.connectionForm; },
+  getDialog() { return els.connectionDialog; },
+  getLastConfirm() { return lastConfirm; },
   getElementById(id) { return document.getElementById(id); },
   setCurrentUser(v) { currentUser = v; },
   setAuth(v) { authToken = v; },
@@ -110,4 +120,37 @@ test("OPT-140: 显式传入的 targetType 优先于来源推导", () => {
   h.openConnectionDialog({ sourceType: "quote", sourceId: "q1", targetType: "book", targetId: "b1" });
   assert.equal(h.getElementById("connTargetType").value, "book",
     "显式 targetType 必须覆盖来源默认");
+});
+
+test("bug-625: source starts collapsed only when preselected", () => {
+  const h = authedHarness();
+  h.openConnectionDialog({ sourceType: "quote", sourceId: "q1" });
+  assert.equal(h.getElementById("connectionSourceDetails").open, false);
+  h.openConnectionDialog();
+  assert.equal(h.getElementById("connectionSourceDetails").open, true);
+});
+
+test("bug-625: closing a dirty association requires explicit discard", () => {
+  const h = authedHarness();
+  h.openConnectionDialog();
+  const field = h.getForm().querySelector('[name="thought"]');
+  field.value = "尚未保存的关联";
+  h.requestCloseConnectionDialog();
+  assert.equal(h.getDialog().open, true);
+  assert.equal(field.value, "尚未保存的关联");
+  assert.equal(h.getLastConfirm().confirmLabel, "放弃修改");
+  h.getLastConfirm().onConfirm();
+  assert.equal(h.getDialog().open, false);
+});
+
+test("bug-625: cancel refuses to close during an in-flight save", () => {
+  const h = authedHarness();
+  h.openConnectionDialog();
+  h.getDialog().dataset.saving = "true";
+  h.requestCloseConnectionDialog();
+  assert.equal(h.getDialog().open, true);
+  assert.equal(h.getLastConfirm(), undefined);
+  delete h.getDialog().dataset.saving;
+  h.requestCloseConnectionDialog();
+  assert.equal(h.getDialog().open, false);
 });

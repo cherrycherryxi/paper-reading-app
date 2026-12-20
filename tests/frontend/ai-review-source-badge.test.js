@@ -96,7 +96,7 @@ render = function () {};
 showToast = function () {};
 closeDialog = function () {};
 restoreEditedBookPosition = function () {};
-syncState = async function () {};
+syncState = async function (changes) { state = { ...state, ...changes }; return { saved: true }; };
 globalThis.__hooks = {
   generateBookReview, saveBookEdit, openBookDetailDialog, renderBookShareCard,
   REVIEW_AI_LABEL, els,

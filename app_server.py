@@ -5863,6 +5863,28 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json({"error": "bookId does not exist"}, 400)
                 return
 
+            # The extra photo belongs to the same draft's line editor. Recognize it
+            # without replacing the stored first-page draft, image or OCR metadata.
+            if payload.get("previewOnly") is True:
+                if payload.get("engine") != "fast" or not data_url:
+                    conn.close()
+                    self._send_json({"error": "preview requires a fast OCR image"}, 400)
+                    return
+                try:
+                    result, ocr_source = run_fast_ocr(data_url)
+                    text = result.text
+                    preview = {
+                        "status": "done" if text else "failed",
+                        "recognizedText": text,
+                        "ocrSource": ocr_source,
+                    }
+                except Exception:
+                    preview = {"status": "failed", "recognizedText": ""}
+                finally:
+                    conn.close()
+                self._send_json(preview)
+                return
+
             quote_id = str(payload.get("quoteId", "") or payload.get("id", "")).strip() or new_id("quote")
             content_text = normalize_ocr_text(str(payload.get("content", "") or ""))
             now = now_iso()

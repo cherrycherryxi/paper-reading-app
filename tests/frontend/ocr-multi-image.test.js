@@ -59,13 +59,14 @@ function createOcrSelectorStub() {
 }
 
 function createHarness(opts = {}) {
-  const { secondImageDataUrl = "data:image/jpeg;base64,img2", fetchReturnsText2 = true, firstResponseStatus = "done", firstText = TEXT1, secondText = TEXT2 } = opts;
+  const { secondImageDataUrl = "data:image/jpeg;base64,img2", fetchReturnsText2 = true, firstResponseStatus = "done", firstText = TEXT1, secondText = TEXT2, failSecondOnce = false, holdLogs = false } = opts;
 
   const ocrSel = createOcrSelectorStub();
   const quoteContent = fieldStub("");
   const ocrStatus = { textContent: "" };
   const ocrButton = { disabled: false };
   const aiOcrButton = { disabled: false };
+  const retryButton = { hidden: true, disabled: false };
 
   const formFields = {
     '[name="bookId"]': fieldStub("b1"),
@@ -86,7 +87,7 @@ function createHarness(opts = {}) {
     querySelector: () => ({ value: "", dataset: {}, classList: { add() {}, remove() {} }, querySelector: () => null }),
     querySelectorAll: () => [],
     createElement: () => ({ getContext: () => ({ drawImage() {} }), toDataURL: () => "data:image/jpeg;base64,x" }),
-    getElementById: () => ({ value: "" }),
+    getElementById: id => id === "retrySecondPageOcrBtn" ? retryButton : ({ value: "" }),
     body: {},
     addEventListener() {},
   };
@@ -97,22 +98,30 @@ function createHarness(opts = {}) {
   };
 
   const fetchCalls = [];
+  const ocrPayloads = [];
+  let logRefreshes = 0;
   // First call returns TEXT1, subsequent calls return TEXT2.
   let callIndex = 0;
   const context = {
     console, document, window,
+    mockLoadRemoteLogs: () => { logRefreshes++; return holdLogs ? new Promise(() => {}) : Promise.resolve(); },
     localStorage: { getItem: () => "tok", setItem() {}, removeItem() {} },
     fetch: async (url, opts2) => {
       fetchCalls.push(String(url));
       if (String(url).includes("/api/quotes/ocr")) {
         const isFirstCall = callIndex === 0;
-        const recognizedText = isFirstCall ? firstText : (fetchReturnsText2 ? secondText : "");
-        const responseStatus = isFirstCall ? firstResponseStatus : "done";
+        const payload = JSON.parse(opts2.body);
+        ocrPayloads.push(payload);
+        const recognizedText = isFirstCall ? firstText
+          : (fetchReturnsText2 && !(failSecondOnce && callIndex === 1) ? secondText : "");
+        const responseStatus = isFirstCall ? firstResponseStatus : (recognizedText ? "done" : "failed");
         callIndex++;
         return {
           ok: true, status: 200,
           headers: { get: () => "application/json" },
-          json: async () => ({
+          json: async () => payload.previewOnly
+            ? ({ status: responseStatus, recognizedText })
+            : ({
             state: {
               books: [{ id: "b1", title: "B" }], sessions: [],
               quotes: [{ id: "q1", bookId: "b1", content: recognizedText, imageUrl: "/media/u/x.jpg", ocrStatus: responseStatus }],
@@ -143,13 +152,14 @@ renderBooks = () => {};
 renderImagePreview = () => {};
 resizeImageToDataUrl = async () => "data:image/jpeg;base64,compressed";
 renderModelLogs = () => {};
-loadRemoteLogs = async () => {};
+loadRemoteLogs = mockLoadRemoteLogs;
 scheduleOcrStatusRefresh = () => {};
 showToast = () => {};
 isTabActive = () => false;
 globalThis.__hooks = {
   els,
   runOcrFromImage,
+  retrySecondPageOcr,
   rebuildQuoteContentFromOcrPanel,
   handleQuoteImage2Change,
   loadQuoteImageSelection,
@@ -172,7 +182,7 @@ globalThis.__hooks = {
   if (secondImageDataUrl) {
     hooks.setPendingImage2({ name: "p2.jpg", dataUrl: secondImageDataUrl, ocrSource: "" });
   }
-  return { hooks, ocrSel, quoteContent, ocrStatus, fetchCalls };
+  return { hooks, ocrSel, quoteContent, ocrStatus, fetchCalls, ocrPayloads, ocrButton, aiOcrButton, retryButton, getLogRefreshes: () => logRefreshes };
 }
 
 test("two images: fast OCR preserves both pages' Baidu visual lines before rebuilding content", async () => {
@@ -287,4 +297,30 @@ test("OCR line editor retains the blank separator between two photo pages", () =
 
   hooks.rebuildQuoteContentFromOcrPanel(selector);
   assert.equal(quoteContent.value, "第一页第一行第一页第二行\n\n第二页第一行第二页第二行");
+});
+
+
+test("OCR completion restores controls even if diagnostic refresh never settles", { timeout: 400 }, async () => {
+  const h = createHarness({ secondImageDataUrl: null, holdLogs: true });
+  await h.hooks.runOcrFromImage();
+  assert.match(h.ocrStatus.textContent, /整页识别完成/);
+  assert.equal(h.ocrButton.disabled, false);
+  assert.equal(h.aiOcrButton.disabled, false);
+  assert.equal(h.getLogRefreshes(), 1);
+});
+
+test("page two has a persistent independent retry and does not rewrite first-page state", async () => {
+  const h = createHarness({ failSecondOnce: true });
+  await h.hooks.runOcrFromImage();
+  assert.match(h.ocrStatus.textContent, /第 1 页结果已保留；第 2 页识别失败/);
+  assert.equal(h.retryButton.hidden, false);
+  assert.equal(h.quoteContent.value, TEXT1_FLAT);
+  assert.equal(h.hooks.getState().quotes[0].content, TEXT1);
+  h.quoteContent.value = "手动修改的第 1 页。";
+  await h.hooks.retrySecondPageOcr();
+  assert.match(h.ocrStatus.textContent, /两页识别完成/);
+  assert.equal(h.retryButton.hidden, true);
+  assert.equal(h.quoteContent.value, "手动修改的第 1 页。\n\n" + TEXT2_FLAT);
+  assert.deepEqual(h.ocrPayloads.map(p => Boolean(p.previewOnly)), [false, true, true]);
+  assert.equal(h.hooks.getState().quotes[0].content, TEXT1);
 });

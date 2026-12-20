@@ -309,6 +309,10 @@
     <div id="meDrawerOverlay" class="me-drawer-overlay"></div>
     <div id="meDrawer" class="me-drawer" role="dialog" aria-modal="true" aria-label="账号">
       <div class="me-drawer-handle"></div>
+      <section id="sessionReconnectPanel" class="me-drawer-section is-hidden" aria-label="连接状态">
+        <p id="sessionReconnectStatus" role="status"></p>
+        <button type="button" class="button button-ghost" id="sessionReconnectBtn">重试连接</button>
+      </section>
       <section id="authPanel" class="me-drawer-section">
         <div class="me-drawer-section-head">
           <h3>登录账号</h3>
@@ -642,7 +646,8 @@
             <button class="button button-ghost" id="quoteCropFirstButton" type="button">裁剪第 1 张</button>
             <button class="button button-ghost" id="quoteCropSecondButton" type="button" hidden>裁剪第 2 张</button>
           </div>
-          <span id="ocrStatus" class="helper-text">「快速识别」秒出整页全文；「AI 精识别」只提取划线/标记的句子，更准、稍慢。</span>
+          <span id="ocrStatus" class="helper-text" role="status">「快速识别」秒出整页全文；「AI 精识别」只提取划线/标记的句子，更准、稍慢。</span>
+          <button class="button button-ghost is-hidden" id="retrySecondPageOcrBtn" type="button" hidden>重试第 2 页</button>
         </div>
         <div id="ocrLineSelector" class="ocr-line-selector" hidden></div>
         <div id="quoteImagePreview" class="image-preview is-hidden"><img id="quotePreviewImg" alt="摘抄图片预览" /></div>
@@ -844,78 +849,83 @@
     <!-- Connection creation/edit dialog -->
     <dialog id="connectionDialog" aria-labelledby="connection-dialog-label">
       <form id="connectionForm" class="dialog-form">
-        <div class="section-head"><h2 id="connection-dialog-label">记录思想碰撞</h2><p>连接两本书或两段摘抄之间的关联。</p></div>
+        <div class="connection-form-body" tabindex="-1">
+          <div class="section-head"><h2 id="connection-dialog-label">记录思想碰撞</h2><p>连接两本书或两段摘抄之间的关联。</p></div>
 
-        <div class="conn-side">
-          <div class="conn-side-label">来源（触发联想的那一侧）</div>
-          <label><span>类型</span>
-            <select name="sourceType" id="connSourceType">
-              <option value="book">书籍</option>
-              <option value="quote">摘抄</option>
-            </select>
-          </label>
-          <div class="book-combobox" id="connSourceBookCombobox">
-            <input type="text" class="book-combobox-input" placeholder="搜索书名或作者…" autocomplete="off" />
-            <ul class="book-combobox-list"></ul>
-            <input type="hidden" name="sourceId" id="connSourceBookId" />
-          </div>
-          <div class="book-combobox is-hidden" id="connSourceQuoteCombobox">
-            <input type="text" class="book-combobox-input" placeholder="搜索书名或摘抄内容…" autocomplete="off" />
-            <ul class="book-combobox-list"></ul>
-            <input type="hidden" name="sourceQuoteId" id="connSourceQuoteId" />
-          </div>
-        </div>
-
-        <label><span>关联类型</span>
-          <select name="kind">
-            <option value="异曲同工">异曲同工 — 主题相似</option>
-            <option value="引用">引用 — 一方引用另一方</option>
-            <option value="对比">对比 — 观点相反</option>
-            <option value="影响">影响 — 一方影响另一方</option>
-            <option value="延伸">延伸 — 自由联想</option>
-          </select>
-        </label>
-
-        <div class="conn-side">
-          <div class="conn-side-label">目标（被联想到的那一侧）</div>
-          <label><span>类型</span>
-            <select name="targetType" id="connTargetType">
-              <option value="book">书籍</option>
-              <option value="quote">摘抄</option>
-            </select>
-          </label>
-          <div class="book-combobox" id="connTargetBookCombobox">
-            <input type="text" class="book-combobox-input" placeholder="搜索书名或作者…" autocomplete="off" />
-            <ul class="book-combobox-list"></ul>
-            <input type="hidden" name="targetId" id="connTargetBookId" />
-          </div>
-          <div class="book-combobox is-hidden" id="connTargetQuoteCombobox">
-            <label class="conn-quote-scope-label" for="connTargetQuoteScope">
-              <span>查找范围</span>
-              <select id="connTargetQuoteScope" class="conn-quote-scope-select">
-                <option value="other">其他书（推荐）</option>
-                <option value="all">全部书</option>
+          <details class="conn-side" id="connectionSourceDetails" open>
+            <summary class="conn-side-label connection-source-summary"><span>来源</span><span id="connectionSourceValue"></span><span class="connection-source-edit">修改</span></summary>
+            <label><span>类型</span>
+              <select name="sourceType" id="connSourceType">
+                <option value="book">书籍</option>
+                <option value="quote">摘抄</option>
               </select>
             </label>
-            <div class="quote-combobox-input-row">
-              <input type="text" class="book-combobox-input" placeholder="输入多个关键词，如：地球 存在 时间" autocomplete="off" enterkeyhint="done" />
-              <button type="button" class="quote-combobox-clear is-hidden" aria-label="清除已选目标摘抄">清除</button>
+            <div class="book-combobox" id="connSourceBookCombobox">
+              <input type="text" class="book-combobox-input" aria-label="搜索来源书籍" placeholder="搜索书名或作者…" autocomplete="off" />
+              <ul class="book-combobox-list" id="connSourceBookOptions"></ul>
+              <input type="hidden" name="sourceId" id="connSourceBookId" />
             </div>
-            <ul class="book-combobox-list"></ul>
-            <input type="hidden" name="targetQuoteId" id="connTargetQuoteId" />
-          </div>
-        </div>
+            <div class="book-combobox is-hidden" id="connSourceQuoteCombobox">
+              <input type="text" class="book-combobox-input" aria-label="搜索来源摘抄" placeholder="搜索书名或摘抄内容…" autocomplete="off" />
+              <ul class="book-combobox-list" id="connSourceQuoteOptions"></ul>
+              <input type="hidden" name="sourceQuoteId" id="connSourceQuoteId" />
+            </div>
+          </details>
 
-        <label><span>我的想法</span>
-          <textarea name="thought" rows="4" placeholder="为什么这两者让你觉得有关联？" required></textarea>
-        </label>
-        <label><span>标签</span>
-          <input name="tags" type="text" placeholder="哲学, 叙事, 人性" />
-        </label>
-        <input type="hidden" name="id" id="connectionId" />
-        <div class="dialog-actions">
-          <button type="button" class="button button-ghost" data-close-dialog="connectionDialog">取消</button>
-          <button type="submit" class="button button-primary">保存关联</button>
+          <label><span>关联类型</span>
+            <select name="kind">
+              <option value="异曲同工">异曲同工 — 主题相似</option>
+              <option value="引用">引用 — 一方引用另一方</option>
+              <option value="对比">对比 — 观点相反</option>
+              <option value="影响">影响 — 一方影响另一方</option>
+              <option value="延伸">延伸 — 自由联想</option>
+            </select>
+          </label>
+
+          <div class="conn-side">
+            <div class="conn-side-label">目标（被联想到的那一侧）</div>
+            <label><span>类型</span>
+              <select name="targetType" id="connTargetType">
+                <option value="book">书籍</option>
+                <option value="quote">摘抄</option>
+              </select>
+            </label>
+            <div class="book-combobox" id="connTargetBookCombobox">
+              <input type="text" class="book-combobox-input" aria-label="搜索目标书籍" placeholder="搜索书名或作者…" autocomplete="off" />
+              <ul class="book-combobox-list" id="connTargetBookOptions"></ul>
+              <input type="hidden" name="targetId" id="connTargetBookId" />
+            </div>
+            <div class="book-combobox is-hidden" id="connTargetQuoteCombobox">
+              <label class="conn-quote-scope-label" for="connTargetQuoteScope">
+                <span>查找范围</span>
+                <select id="connTargetQuoteScope" class="conn-quote-scope-select">
+                  <option value="other">其他书（推荐）</option>
+                  <option value="all">全部书</option>
+                </select>
+              </label>
+              <div class="quote-combobox-input-row">
+                <input type="text" class="book-combobox-input" aria-label="搜索目标摘抄" placeholder="输入多个关键词，如：地球 存在 时间" autocomplete="off" enterkeyhint="done" />
+                <button type="button" class="quote-combobox-clear is-hidden" aria-label="清除已选目标摘抄">清除</button>
+              </div>
+              <ul class="book-combobox-list" id="connTargetQuoteOptions"></ul>
+              <input type="hidden" name="targetQuoteId" id="connTargetQuoteId" />
+            </div>
+          </div>
+
+          <label><span>我的想法</span>
+            <textarea name="thought" rows="4" placeholder="为什么这两者让你觉得有关联？" required></textarea>
+          </label>
+          <label><span>标签（可选）</span>
+            <input name="tags" type="text" placeholder="哲学, 叙事, 人性" />
+          </label>
+          <input type="hidden" name="id" id="connectionId" />
+        </div>
+        <div class="connection-form-footer">
+          <p id="connectionSaveStatus" class="connection-save-status" role="status" aria-atomic="true"></p>
+          <div class="dialog-actions">
+            <button type="button" class="button button-ghost" id="connectionCancelBtn">取消</button>
+            <button type="submit" class="button button-primary">保存关联</button>
+          </div>
         </div>
       </form>
     </dialog>

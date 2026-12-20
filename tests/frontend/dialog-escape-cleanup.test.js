@@ -113,7 +113,7 @@ render = function () {};
 activateTab = function () {};
 showToast = function () {};
 renderTimeline = function () {};
-syncState = async function () {};
+syncState = async function (changes) { state = { ...state, ...changes }; return { saved: true }; };
 globalThis.__hooks = {
   showConfirmDialog,
   deleteBook,

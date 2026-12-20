@@ -69,7 +69,7 @@ globalThis.__hooks = {
   setCurrentUser(v) { currentUser = v; },
   setAuthToken(v) { authToken = v; },
   // Replace syncState with a no-op so the test doesn't depend on network/version logic.
-  stubSyncState() { syncState = async () => { globalThis.__syncCalls = (globalThis.__syncCalls || 0) + 1; }; },
+  stubSyncState() { syncState = async (changes) => { state = { ...state, ...changes }; globalThis.__syncCalls = (globalThis.__syncCalls || 0) + 1; return { saved: true }; }; },
 };
 `;
   vm.runInNewContext(instrumented, context, { filename: "app.js" });

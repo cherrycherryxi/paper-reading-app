@@ -237,6 +237,8 @@ const els = {
 
 let authToken = localStorage.getItem(AUTH_TOKEN_KEY) || "";
 let currentUser = null;
+let sessionLoadPending = false;
+let sessionNeedsRetry = false;
 let state = structuredClone(initialState);
 // OPT-029 Layer B / E35: optimistic-locking token for the user's state. Set
 // from every server response that carries `stateVersion` (see apiFetch) and
@@ -252,6 +254,7 @@ let pendingBookEditImage = null;
 let pendingAiReview = null;
 let pendingQuoteImage = null;
 let pendingQuoteImage2 = null;
+let secondPageOcrRetry = null;
 let quoteCropState = null;
 let lastQuoteBookId = "";
 // Whether the open quote dialog is for a brand-new quote (vs editing an
@@ -482,13 +485,15 @@ async function saveMemory(formData) {
   const id = String(formData.get("id") || "");
   const now = new Date().toISOString();
   const memory = { id: id || `memory-${Date.now()}-${Math.random().toString(16).slice(2)}`, kind: String(formData.get("kind") || "preference"), content, sourceContext: { type: "global" }, status: "confirmed", createdAt: now, updatedAt: now };
-  state.memories = (state.memories || []).filter((item) => item.id !== id);
-  state.memories.push(memory);
-  await syncState();
-  formData = null;
-  els.memoryForm?.reset();
-  renderMemories();
-  renderSummary();
+  const memories = [...(state.memories || []).filter((item) => item.id !== id), memory];
+  try {
+    await confirmStateSave({ memories });
+    els.memoryForm?.reset();
+    renderMemories();
+    renderSummary();
+  } catch (error) {
+    showToast(error.message);
+  }
 }
 
 // iOS suspends a backgrounded tab and drops its sockets, so any in-flight
@@ -508,9 +513,8 @@ async function apiFetch(path, options = {}, requiresAuth = true) {
     ...(options.headers || {}),
   };
 
-  if (requiresAuth && authToken) {
-    headers.Authorization = `Bearer ${authToken}`;
-  }
+  const requestToken = requiresAuth ? authToken : "";
+  if (requestToken) headers.Authorization = `Bearer ${requestToken}`;
 
   let response;
   try {
@@ -540,11 +544,10 @@ async function apiFetch(path, options = {}, requiresAuth = true) {
 
   if (!response.ok) {
     // 401 means the session has expired — surface a clear message and reset auth state
-    if (response.status === 401 && requiresAuth) {
-      authToken = "";
+    if (response.status === 401 && requestToken && requestToken === authToken) {
+      setAuthToken("");
+      sessionNeedsRetry = false;
       currentUser = null;
-      stateVersion = "";
-      localStorage.removeItem(AUTH_TOKEN_KEY);
       showToast("登录已过期，请重新登录");
       dispatchUserChange();
     }
@@ -569,7 +572,7 @@ async function apiFetch(path, options = {}, requiresAuth = true) {
   }
   // Central capture: any successful response carrying a fresh state version
   // keeps our optimistic-locking token current, so the next PUT won't 409.
-  if (data && typeof data.stateVersion === "string") {
+  if (data && typeof data.stateVersion === "string" && requestToken === (requiresAuth ? authToken : "")) {
     stateVersion = data.stateVersion;
   }
   return data;
@@ -613,6 +616,33 @@ async function withSavingState(btn, savingLabel = "保存中…", fn) {
     btn.disabled = false;
     btn.textContent = btn.dataset.idleLabel;
   }
+}
+
+function submitDialogSave(form, save) {
+  const button = form.querySelector('[type="submit"]');
+  const dialog = form.closest("dialog");
+  if (dialog?.dataset.saving === "true") return;
+  const values = new FormData(form);
+  return runDialogSave(dialog, form, button, "保存中…", () => save(values));
+}
+
+function runDialogSave(dialog, scope, button, label, save) {
+  if (dialog?.dataset.saving === "true") return;
+  return withSavingState(button, label, async () => {
+    if (dialog) dialog.dataset.saving = "true";
+    const controls = Array.from(scope.querySelectorAll("input, select, textarea, button"))
+      .filter((control) => control !== button && !control.disabled);
+    const blockCancel = (event) => event.preventDefault();
+    dialog?.addEventListener("cancel", blockCancel);
+    controls.forEach((control) => { control.disabled = true; });
+    try {
+      await save();
+    } finally {
+      controls.forEach((control) => { control.disabled = false; });
+      dialog?.removeEventListener("cancel", blockCancel);
+      if (dialog) delete dialog.dataset.saving;
+    }
+  });
 }
 
 function showToast(message) {
@@ -1244,12 +1274,19 @@ function renderConnections() {
 
 function requireAuth(actionText = "执行此操作") {
   if (currentUser?.id && authToken) return true;
+  if (authToken) {
+    showToast(sessionLoadPending ? "正在恢复登录状态，请稍候" : "暂时无法连接，请到「我的」重试连接");
+    activateTab("me");
+    openMeDrawer();
+    return false;
+  }
   showToast(`请先登录后再${actionText}`);
   activateTab("me");
   return false;
 }
 
 function setAuthToken(token) {
+  if (authToken !== (token || "")) sessionNeedsRetry = false;
   authToken = token || "";
   if (authToken) {
     localStorage.setItem(AUTH_TOKEN_KEY, authToken);
@@ -1261,12 +1298,26 @@ function setAuthToken(token) {
   }
 }
 
-async function syncState() {
-  if (!currentUser?.id) return;
-  return persistStateSnapshot(state);
+async function syncState(changes = null, options = {}) {
+  if (!currentUser?.id) return { saved: false, reason: "session_unavailable" };
+  // The server only inherits omitted fields on the versioned PUT path. Never
+  // send a partial payload to the legacy unversioned replacement path.
+  const version = options.version ?? stateVersion;
+  const snapshot = changes ? (version ? changes : { ...state, ...changes }) : state;
+  return persistStateSnapshot(snapshot, { ...options, version });
 }
 
-async function persistStateSnapshot(nextState) {
+async function confirmStateSave(changes, options) {
+  const result = await syncState(changes, options);
+  if (!result?.saved) {
+    const message = result?.reason === "state_conflict"
+      ? "未保存：其他设备已更新数据，请核对后重试"
+      : "未保存：当前无法确认登录状态，请重试";
+    throw new Error(message);
+  }
+}
+
+async function persistStateSnapshot(nextState, { signal, version = stateVersion } = {}) {
   try {
     const data = await apiFetch(
       "/api/state",
@@ -1274,8 +1325,9 @@ async function persistStateSnapshot(nextState) {
         method: "PUT",
         headers: {
           "Content-Type": "application/json",
-          "X-State-Version": stateVersion,
+          "X-State-Version": version,
         },
+        signal,
         body: JSON.stringify(nextState),
       },
       true
@@ -1324,24 +1376,41 @@ async function loadSession() {
     return;
   }
 
+  if (sessionLoadPending) return;
+  const loadingToken = authToken;
+  sessionLoadPending = true;
+  renderAuthPanels();
   try {
     const data = await apiFetch("/api/session");
-    currentUser = data.user || null;
+    if (authToken !== loadingToken) return;
+    if (!data?.user?.id) throw new Error("登录状态未确认");
+    currentUser = data.user;
     state = normalizeStateShape(data.state);
+    sessionNeedsRetry = false;
     migrateLocalCustomTagsIntoState(); // OPT-078：老 localStorage 标签一次性并入云端
     await recoverRememberedOcrRequests();
+    if (authToken !== loadingToken) return;
     await recoverStalePendingOcr();
-    await loadRemoteLogs();
+    loadRemoteLogs({ quiet: true }).catch(() => {});
   } catch {
-    setAuthToken("");
-    currentUser = null;
-    state = normalizeStateShape(initialState);
-    remoteLogs = [];
+    // apiFetch revokes the token only for 401. Transport/5xx failures are not logout.
+    if (authToken && authToken !== loadingToken) return;
+    sessionNeedsRetry = Boolean(authToken);
+    if (sessionNeedsRetry) {
+      showToast("暂时无法连接，登录状态已保留。可到「我的」重试。");
+    }
+  } finally {
+    sessionLoadPending = false;
+    if (!authToken) {
+      currentUser = null;
+      state = normalizeStateShape(initialState);
+      remoteLogs = [];
+    }
+    render();
+    scheduleOcrStatusRefresh();
+    dispatchUserChange();
+    if (!sessionNeedsRetry) maybeHandleSignupIntent();
   }
-  render();
-  scheduleOcrStatusRefresh();
-  dispatchUserChange();
-  maybeHandleSignupIntent();
 }
 
 async function refreshSessionState({ renderPage = false } = {}) {
@@ -1458,8 +1527,8 @@ function scheduleOcrStatusRefresh(delayMs = 5000) {
       if (hasPendingOcrQuotes()) {
         scheduleOcrStatusRefresh(5000);
       } else {
-        await loadRemoteLogs();
         showToast("图片文字识别已完成");
+        loadRemoteLogs({ quiet: true }).catch(() => {});
       }
     } catch {
       if (hasPendingOcrQuotes()) scheduleOcrStatusRefresh(8000);
@@ -1467,7 +1536,7 @@ function scheduleOcrStatusRefresh(delayMs = 5000) {
   }, delayMs);
 }
 
-async function loadRemoteLogs() {
+async function loadRemoteLogs({ quiet = false } = {}) {
   if (!currentUser?.id) {
     remoteLogs = [];
     renderModelLogs();
@@ -1478,7 +1547,7 @@ async function loadRemoteLogs() {
     remoteLogs = Array.isArray(data.logs) ? data.logs : [];
   } catch (error) {
     remoteLogs = [];
-    showToast(`日志读取失败：${error.message}`);
+    if (!quiet) showToast(`日志读取失败：${error.message}`);
   }
   renderModelLogs();
 }
@@ -1683,18 +1752,26 @@ async function loadReadingInsights({ force = false } = {}) {
 
 function renderAuthPanels() {
   const isLoggedIn = Boolean(currentUser?.id);
-  els.authPanel.classList.toggle("is-hidden", isLoggedIn);
+  const restoring = Boolean(authToken && (sessionLoadPending || sessionNeedsRetry));
+  els.authPanel.classList.toggle("is-hidden", isLoggedIn || Boolean(authToken));
   els.userPanel.classList.toggle("is-hidden", !isLoggedIn);
+  const retryPanel = document.getElementById("sessionReconnectPanel");
+  if (retryPanel) retryPanel.classList.toggle("is-hidden", !restoring);
+  const reconnectBtn = document.getElementById("sessionReconnectBtn");
+  if (reconnectBtn) reconnectBtn.disabled = sessionLoadPending;
+  const reconnectStatus = document.getElementById("sessionReconnectStatus");
+  if (reconnectStatus) reconnectStatus.textContent = sessionLoadPending
+    ? "正在恢复登录状态…" : "暂时无法连接，登录状态已保留。";
   els.meAvatarDot?.classList.toggle("is-hidden", !isLoggedIn);
 
   if (!isLoggedIn) {
-    if (els.currentUsername) els.currentUsername.textContent = "未登录";
+    if (els.currentUsername) els.currentUsername.textContent = authToken ? "正在恢复登录状态" : "未登录";
     if (els.currentUserMeta) els.currentUserMeta.textContent = "登录后，数据保存到服务器。";
     return;
   }
 
   if (els.currentUsername) els.currentUsername.textContent = currentUser.username;
-  if (els.currentUserMeta) els.currentUserMeta.textContent = "数据已同步至服务器";
+  if (els.currentUserMeta) els.currentUserMeta.textContent = restoring ? "暂未确认与服务器的连接" : "数据已同步至服务器";
 }
 
 function openMeDrawer() {
@@ -2490,6 +2567,7 @@ function renderModelLogs() {
 }
 
 function renderOcrStatus() {
+  if (secondPageOcrRetry) return;
   els.ocrStatus.textContent = currentUser?.id
     ? "图片、OCR 和日志都将走后端代理。"
     : "请先登录后再使用 OCR。";
@@ -2500,7 +2578,7 @@ function syncOpenQuoteFormFromState() {
   const quoteId = String(els.quoteForm.querySelector('[name="id"]')?.value || "").trim();
   if (!quoteId) return;
   const quote = state.quotes.find((item) => item.id === quoteId);
-  if (!quote) return;
+  if (!quote || secondPageOcrRetry) return;
 
   const remoteTags = Array.isArray(quote.tags) ? quote.tags : [];
   if (remoteTags.length) {
@@ -2647,11 +2725,12 @@ function renderSampleBanner() {
 // 一键清除示例:剔除所有 isSample 条目并同步。
 async function clearSampleData() {
   if (!currentUser?.id) return;
+  const changes = {};
   for (const k of SAMPLE_COLLECTIONS) {
-    state[k] = (state[k] || []).filter((it) => !(it && it.isSample));
+    changes[k] = (state[k] || []).filter((it) => !(it && it.isSample));
   }
   try {
-    await syncState();
+    await confirmStateSave(changes);
   } catch (error) {
     showToast(`清除失败：${error.message}`);
     return;
@@ -2672,12 +2751,13 @@ async function loadSampleData() {
     showToast(`载入失败：${error.message}`);
     return;
   }
+  const changes = {};
   for (const k of SAMPLE_COLLECTIONS) {
     const existing = new Set((state[k] || []).map((it) => it.id));
-    state[k] = (state[k] || []).concat((sample[k] || []).filter((it) => !existing.has(it.id)));
+    changes[k] = (state[k] || []).concat((sample[k] || []).filter((it) => !existing.has(it.id)));
   }
   try {
-    await syncState();
+    await confirmStateSave(changes);
   } catch (error) {
     showToast(`保存失败：${error.message}`);
     return;
@@ -3148,13 +3228,13 @@ function discardProvisionalOcrQuote() {
   const orphan = ocrProvisionalQuoteId;
   ocrProvisionalQuoteId = "";
   if (!orphan || !state.quotes.some((q) => q.id === orphan)) return;
-  state.quotes = state.quotes.filter((q) => q.id !== orphan);
-  state.connections = (state.connections || []).filter(
+  const quotes = state.quotes.filter((q) => q.id !== orphan);
+  const connections = (state.connections || []).filter(
     (c) => c.sourceId !== orphan && c.targetId !== orphan
   );
-  syncState()
+  confirmStateSave({ quotes, connections })
     .then(() => { renderHero(); renderSummary(); renderQuotes(); })
-    .catch(() => {});
+    .catch(() => showToast("未能移除临时识别卡片，可在摘抄页重试删除"));
 }
 
 // 新增摘抄对话框里已有实质内容（照片 / OCR 卡 / 手填字段）时，取消或 Esc 会丢掉全部工作。
@@ -3173,6 +3253,7 @@ function quoteDraftHasContent() {
 // 取消按钮与 Esc 的统一关闭入口：有内容先确认，确认后仍走 els.quoteDialog.close()，
 // 由既有 close 监听 discardProvisionalOcrQuote 负责清理 OCR 临时卡（本函数不重复删除）。
 function requestCloseQuoteDialog() {
+  if (els.quoteDialog?.dataset?.saving === "true") return;
   if (quoteDialogIsNew && quoteDraftHasContent()) {
     showQuoteDiscardDialog();
     return;
@@ -3220,6 +3301,7 @@ function hideOcrLineSelector() {
 }
 
 function resetQuoteDraft() {
+  setSecondPageOcrRetry(null);
   if (pendingQuoteImage?.objectUrl) URL.revokeObjectURL(pendingQuoteImage.objectUrl);
   pendingQuoteImage = null;
   if (pendingQuoteImage2?.objectUrl) URL.revokeObjectURL(pendingQuoteImage2.objectUrl);
@@ -3299,9 +3381,10 @@ async function addBook(formData) {
     return;
   }
 
+  const version = stateVersion;
   try {
     const coverImageUrl = await uploadBookImageIfNeeded();
-    state.books.unshift({
+    const book = {
       id: createId("book"),
       title,
       author,
@@ -3319,8 +3402,8 @@ async function addBook(formData) {
       startedAt: null,
       finishedAt: null,
       lastReadAt: null,
-    });
-    await syncState();
+    };
+    await confirmStateSave({ books: [book, ...state.books] }, { version });
     closeDialog(els.bookDialog);
     resetBookDraft();
     render();
@@ -3344,10 +3427,10 @@ function maybeBackdateStartedAt(book, date) {
 // addSession 新增分支只往上推（新记录=读了更多）是对的，但删除记录（OPT-123）或把 endPage 改小
 // （OPT-128）后，旧的 Math.max 结果会驻留成过期高值，反噬 OPT-095「起始页预填 currentPage」——
 // 预填源是脏值就等于功能打折。这里从 sessions 统一重算，无记录则归 0（起始页预填随之留空）。
-function recomputeCurrentPage(bookId) {
-  const book = state.books.find((b) => b.id === bookId);
+function recomputeCurrentPage(bookId, source = state) {
+  const book = source.books.find((b) => b.id === bookId);
   if (!book) return;
-  book.currentPage = state.sessions
+  book.currentPage = source.sessions
     .filter((s) => s.bookId === bookId)
     .reduce((max, s) => Math.max(max, Number(s.endPage) || 0), 0);
 }
@@ -3362,9 +3445,9 @@ async function addSession(formData) {
   const minutes = Number(formData.get("minutes"));
   const dateValue = String(formData.get("date"));
   const date = dateValue ? new Date(`${dateValue}T12:00:00`).toISOString() : new Date().toISOString();
-  const book = state.books.find((item) => item.id === bookId);
+  const currentBook = state.books.find((item) => item.id === bookId);
 
-  if (!book) {
+  if (!currentBook) {
     showToast("先选择一本书");
     return;
   }
@@ -3376,7 +3459,7 @@ async function addSession(formData) {
     showToast("阅读分钟必须大于 0");
     return;
   }
-  if (book.totalPages && endPage > book.totalPages) {
+  if (currentBook.totalPages && endPage > currentBook.totalPages) {
     showToast("结束页不能超过总页数");
     return;
   }
@@ -3387,11 +3470,15 @@ async function addSession(formData) {
 
   const note = String(formData.get("note")).trim();
 
+  const book = { ...currentBook };
+  const draft = { books: state.books.map((item) => item.id === bookId ? book : item), sessions: [...state.sessions] };
+  let sessionId = existingId;
+
   if (existingId) {
-    const idx = state.sessions.findIndex((s) => s.id === existingId);
+    const idx = draft.sessions.findIndex((s) => s.id === existingId);
     if (idx < 0) { showToast("找不到该记录"); return; }
-    state.sessions[idx] = {
-      ...state.sessions[idx],
+    draft.sessions[idx] = {
+      ...draft.sessions[idx],
       bookId, startPage, endPage,
       // OPT-094: startPage..endPage is inclusive (start===end reads 1 page), so +1.
       pagesRead: endPage - startPage + 1,
@@ -3399,7 +3486,7 @@ async function addSession(formData) {
     };
     // OPT-128: 编辑不能只往高推——用户把 endPage 改小是在纠错，Math.max 会驻留旧值，
     // 反噬起始页预填。从全部 sessions（已含本次改动）重算，让 currentPage 跟着回落。
-    recomputeCurrentPage(bookId);
+    recomputeCurrentPage(bookId, draft);
     book.lastReadAt = date;
     book.updatedAt = new Date().toISOString();
     maybeBackdateStartedAt(book, date);
@@ -3410,8 +3497,9 @@ async function addSession(formData) {
       book.status = "reading";
     }
   } else {
-    state.sessions.unshift({
-      id: createId("session"),
+    sessionId = createId("session");
+    draft.sessions.unshift({
+      id: sessionId,
       bookId, startPage, endPage,
       // OPT-094: inclusive page span (see edit branch above), so +1.
       pagesRead: endPage - startPage + 1,
@@ -3431,11 +3519,11 @@ async function addSession(formData) {
   }
 
   try {
-    await syncState();
+    await confirmStateSave(draft);
     closeDialog(els.sessionDialog);
     els.sessionForm.reset();
     render();
-    activateTab("session");
+    showSavedSession(bookId, sessionId);
     showToast(existingId ? "阅读记录已更新" : "阅读会话已记录");
   } catch (error) {
     showToast(error.message);
@@ -3459,30 +3547,38 @@ function deleteBook(bookId) {
     cleanup();
     els.deleteBookDialog.close();
 
-    const deletedQuoteIds = new Set(state.quotes.filter((q) => q.bookId === bookId).map((q) => q.id));
-    state.books = state.books.filter((item) => item.id !== bookId);
-    state.sessions = state.sessions.filter((item) => item.bookId !== bookId);
-    state.quotes = state.quotes.filter((item) => item.bookId !== bookId);
-    if (state.chatHistories && typeof state.chatHistories === "object") {
-      delete state.chatHistories[bookId];
-      delete state.chatHistories[`book:${bookId}`];
+    const draft = {
+      books: state.books,
+      sessions: state.sessions,
+      quotes: state.quotes,
+      connections: state.connections,
+      chatHistories: { ...state.chatHistories },
+      chatContexts: { ...state.chatContexts },
+    };
+    const deletedQuoteIds = new Set(draft.quotes.filter((q) => q.bookId === bookId).map((q) => q.id));
+    draft.books = draft.books.filter((item) => item.id !== bookId);
+    draft.sessions = draft.sessions.filter((item) => item.bookId !== bookId);
+    draft.quotes = draft.quotes.filter((item) => item.bookId !== bookId);
+    if (draft.chatHistories && typeof draft.chatHistories === "object") {
+      delete draft.chatHistories[bookId];
+      delete draft.chatHistories[`book:${bookId}`];
     }
-    if (state.chatContexts && typeof state.chatContexts === "object") {
-      delete state.chatContexts[bookId];
-      delete state.chatContexts[`book:${bookId}`];
-      Object.entries(state.chatContexts).forEach(([key, context]) => {
+    if (draft.chatContexts && typeof draft.chatContexts === "object") {
+      delete draft.chatContexts[bookId];
+      delete draft.chatContexts[`book:${bookId}`];
+      Object.entries(draft.chatContexts).forEach(([key, context]) => {
         if (context?.bookId === bookId) {
-          delete state.chatContexts[key];
-          delete state.chatHistories[key];
+          delete draft.chatContexts[key];
+          delete draft.chatHistories[key];
         }
       });
     }
-    state.connections = (state.connections || []).filter((c) =>
+    draft.connections = (draft.connections || []).filter((c) =>
       c.sourceId !== bookId && c.targetId !== bookId &&
       !deletedQuoteIds.has(c.sourceId) && !deletedQuoteIds.has(c.targetId)
     );
     try {
-      await syncState();
+      await confirmStateSave(draft);
       render();
       showToast("书籍已删除");
     } catch (error) {
@@ -4272,6 +4368,7 @@ function quotePagePrefill(bookId) {
 
 function openNewQuoteForBook(bookId) {
   if (!requireAuth("新增摘抄")) return;
+  setSecondPageOcrRetry(null);
   activateTab("quote");
   quoteDialogIsNew = true;
   document.getElementById("quoteId").value = "";
@@ -4293,7 +4390,6 @@ function openNewQuoteForBook(bookId) {
 
 function openNewSessionForBook(bookId) {
   if (!requireAuth("新增记录")) return;
-  activateTab("session");
   const book = state.books.find((b) => b.id === bookId);
   document.getElementById("sessionId").value = "";
   els.sessionForm.querySelector('[name="bookId"]').value = bookId;
@@ -4312,6 +4408,7 @@ function openNewSessionForBook(bookId) {
 
 function editQuote(quoteId) {
   if (!requireAuth("编辑摘抄")) return;
+  setSecondPageOcrRetry(null);
   const quote = state.quotes.find((q) => q.id === quoteId);
   if (!quote) return;
   quoteDialogIsNew = false;
@@ -4379,11 +4476,13 @@ async function deleteSession(sessionId) {
     message: "确定删除这条阅读记录吗？",
     onConfirm: async () => {
       const removed = state.sessions.find((item) => item.id === sessionId);
-      state.sessions = state.sessions.filter((item) => item.id !== sessionId);
-      // OPT-123: 删掉记录后向下重算 currentPage，别让过期最大值污染下次起始页预填。
-      if (removed) recomputeCurrentPage(removed.bookId);
+      const draft = {
+        sessions: state.sessions.filter((item) => item.id !== sessionId),
+        books: state.books.map((item) => item.id === removed?.bookId ? { ...item } : item),
+      };
+      if (removed) recomputeCurrentPage(removed.bookId, draft);
       try {
-        await syncState();
+        await confirmStateSave(draft);
         renderTimeline();
         showToast("阅读记录已删除");
       } catch (error) {
@@ -4399,10 +4498,10 @@ async function deleteQuote(quoteId) {
   showConfirmDialog({
     message: `确定删除这张摘抄卡片吗？${connCount > 0 ? `（同时删除 ${connCount} 条关联）` : ""}`,
     onConfirm: async () => {
-      state.quotes = state.quotes.filter((item) => item.id !== quoteId);
-      state.connections = (state.connections || []).filter((c) => c.sourceId !== quoteId && c.targetId !== quoteId);
+      const quotes = state.quotes.filter((item) => item.id !== quoteId);
+      const connections = (state.connections || []).filter((c) => c.sourceId !== quoteId && c.targetId !== quoteId);
       try {
-        await syncState();
+        await confirmStateSave({ quotes, connections });
         renderQuotes();
         showToast("摘抄已删除");
       } catch (error) {
@@ -4466,8 +4565,10 @@ function openBookEditDialog(bookId) {
 
 async function saveBookEdit(formData) {
   if (!requireAuth("编辑书籍")) return;
-  const book = state.books.find((item) => item.id === String(formData.get("bookId")));
-  if (!book) return;
+  const currentBook = state.books.find((item) => item.id === String(formData.get("bookId")));
+  if (!currentBook) return;
+  const book = { ...currentBook };
+  const version = stateVersion;
 
   const currentPage = Number(formData.get("currentPage")) || 0;
   if (book.totalPages && currentPage > book.totalPages) {
@@ -4518,17 +4619,10 @@ async function saveBookEdit(formData) {
     }
   }
 
-  // Capture pending image then close dialog right away
   const pendingImage = pendingBookEditImage;
   const editedBookId = book.id;
   const booksScrollTop = els.booksList?.scrollTop ?? 0;
-  closeDialog(els.bookEditDialog);
-  resetBookEditDraft();
-  render();
-  restoreEditedBookPosition(editedBookId, booksScrollTop);
-  showToast("保存中…");
-
-  // Upload image + sync in background. A cover failure should not discard text/status edits.
+  // Keep the form and the image preview intact until the write is confirmed.
   let coverUploadFailed = false;
   try {
     if (pendingImage && !pendingImage.fromExisting) {
@@ -4537,8 +4631,6 @@ async function saveBookEdit(formData) {
         coverUploadFailed = true;
       } else {
         book.coverImageUrl = coverImageUrl;
-        render();
-        restoreEditedBookPosition(editedBookId, booksScrollTop);
       }
     }
   } catch (error) {
@@ -4546,7 +4638,11 @@ async function saveBookEdit(formData) {
   }
 
   try {
-    await syncState();
+    await confirmStateSave({ books: state.books.map((item) => item.id === editedBookId ? book : item) }, { version });
+    closeDialog(els.bookEditDialog);
+    resetBookEditDraft();
+    render();
+    restoreEditedBookPosition(editedBookId, booksScrollTop);
     showToast(coverUploadFailed ? "书籍已更新，封面上传失败" : "书籍已更新");
   } catch (error) {
     showToast(error.message || "保存失败");
@@ -4564,6 +4660,20 @@ function openSessionDetail(sessionId) {
     `${session.startPage}–${session.endPage} 页 · ${session.minutes} 分钟 · ${formatDate(session.date)}`;
   document.getElementById("sessionDetailNote").textContent = session.note || "无笔记";
   document.getElementById("sessionDetailDialog").showModal();
+}
+
+function showSavedSession(bookId, sessionId) {
+  // The former timeline tab no longer exists. Keep the background on its
+  // current tab and reveal the saved record in the live book detail.
+  const list = document.getElementById("bookDetailSessions");
+  if (typeof list?.getBoundingClientRect !== "function") return;
+  openBookDetailDialog(bookId);
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    const saved = [...list.querySelectorAll("[data-book-session-id]")]
+      .find((row) => row.dataset.bookSessionId === sessionId);
+    saved?.scrollIntoView({ block: "center" });
+    saved?.focus({ preventScroll: true });
+  }));
 }
 
 function openBookDetailDialog(bookId) {
@@ -4672,7 +4782,7 @@ function openBookDetailDialog(bookId) {
     const sessionCards = bookSessions.map((session) => {
       const details = [`第 ${session.startPage ?? "-"}–${session.endPage ?? "-"} 页`];
       if (Number(session.minutes || 0) > 0) details.push(`${session.minutes} 分钟`);
-      return `<div class="book-detail-session">
+      return `<div class="book-detail-session" tabindex="-1" data-book-session-id="${escapeHtml(session.id)}">
         <time datetime="${escapeHtml(session.date || "")}">${formatDate(session.date || session.createdAt)}</time>
         <span>${escapeHtml(details.join(" · "))}</span>
       </div>`;
@@ -4948,6 +5058,7 @@ async function changeBookCover(bookId) {
   picker.addEventListener("change", async () => {
     const [file] = picker.files || [];
     if (!file) return;
+    const version = stateVersion;
     try {
       const dataUrl = await resizeImageToDataUrl(file);
       const payload = await apiFetch(
@@ -4964,9 +5075,8 @@ async function changeBookCover(bookId) {
         showToast("封面上传失败，请重试");
         return;
       }
-      book.coverImageUrl = coverImageUrl;
-      book.updatedAt = new Date().toISOString();
-      await syncState();
+      const updated = { ...book, coverImageUrl, updatedAt: new Date().toISOString() };
+      await confirmStateSave({ books: state.books.map((item) => item.id === bookId ? updated : item) }, { version });
       render();
       showToast("封面已更新");
     } catch (error) {
@@ -4992,23 +5102,25 @@ async function addQuote(formData) {
     return;
   }
   let quoteId = existingId;
+  const version = stateVersion;
+  const quotes = [...state.quotes];
 
   if (existingId) {
     const idx = state.quotes.findIndex((q) => q.id === existingId);
     if (idx < 0) { showToast("找不到该摘抄"); return; }
-    state.quotes[idx] = {
-      ...state.quotes[idx],
+    quotes[idx] = {
+      ...quotes[idx],
       bookId,
       page: Number(formData.get("page")) || 0,
       kind: String(formData.get("kind")),
       content,
       reflection: String(formData.get("reflection")).trim(),
       tags: normalizeTags(formData.get("tags")),
-      ocrStatus: content && state.quotes[idx].ocrStatus === "pending" ? "done" : state.quotes[idx].ocrStatus,
+      ocrStatus: content && quotes[idx].ocrStatus === "pending" ? "done" : quotes[idx].ocrStatus,
     };
   } else {
     quoteId = createId("quote");
-    state.quotes.unshift({
+    quotes.unshift({
       id: quoteId,
       bookId,
       page: Number(formData.get("page")) || 0,
@@ -5023,28 +5135,12 @@ async function addQuote(formData) {
     });
   }
 
-  // Remember the book for the next 新增 whenever this was a new-quote session —
-  // even if OCR gave the draft a real id (which would make existingId truthy).
-  if (quoteDialogIsNew) lastQuoteBookId = bookId;
-  // 保存即确认：这张卡片不再是「未保存的 OCR 临时卡」，清空标记，避免随后 close 事件误删。
-  // 必须在 closeDialog 之前清，因为 dialog.close() 会同步触发 close 监听。
-  ocrProvisionalQuoteId = "";
-  closeDialog(els.quoteDialog);
-  resetQuoteDraft();
-  renderHero();
-  renderSummary();
-  renderQuotes();
-  if (isTabActive("connections")) renderConnections();
-  if (isTabActive("books")) renderBooks();
-  activateTab("quote");
-  showToast("保存中…");
-
   try {
     let imageUploadFailed = false;
     try {
       const uploadedUrl = await uploadQuoteImage(pendingImage);
       if (uploadedUrl) {
-        const quote = state.quotes.find((q) => q.id === quoteId);
+        const quote = quotes.find((q) => q.id === quoteId);
         if (quote) {
           quote.imageUrl = uploadedUrl;
           quote.ocrSource = pendingImage?.ocrSource || quote.ocrSource || "";
@@ -5053,7 +5149,17 @@ async function addQuote(formData) {
     } catch {
       imageUploadFailed = true;
     }
-    await syncState();
+    if (imageUploadFailed && !content && !existingQuote?.imageUrl) {
+      showToast("图片没有上传，摘抄未保存；请重试");
+      return;
+    }
+    await confirmStateSave({ quotes }, { version });
+    if (quoteDialogIsNew) lastQuoteBookId = bookId;
+    // Only a confirmed save can turn the provisional OCR card into a real card.
+    ocrProvisionalQuoteId = "";
+    closeDialog(els.quoteDialog);
+    resetQuoteDraft();
+    activateTab("quote");
     renderHero();
     renderSummary();
     renderQuotes();
@@ -5288,9 +5394,8 @@ function importData(file) {
       return;
     }
     const applyImport = async () => {
-      state = resolved;
       try {
-        await syncState();
+        await confirmStateSave(resolved);
         render();
         showImportResult(state);
       } catch (error) {
@@ -5380,7 +5485,8 @@ async function importExcel(file) {
 
     // Track seen books (existing + already-imported rows) for wildcard-aware
     // duplicate detection — a plain signature Set can't express empty-author matches.
-    const seenBooks = state.books.map((book) => ({ title: book.title, author: book.author || "" }));
+    const books = [...state.books];
+    const seenBooks = books.map((book) => ({ title: book.title, author: book.author || "" }));
     let imported = 0;
 
     for (const row of rows) {
@@ -5406,7 +5512,7 @@ async function importExcel(file) {
       const review = String(getRowField(row, ["读后感", "review"])).trim();
 
       const now = new Date().toISOString();
-      state.books.unshift({
+      books.unshift({
         id: createId("book"),
         title,
         author,
@@ -5433,7 +5539,7 @@ async function importExcel(file) {
       showToast("未导入新书（可能都已存在或表格缺少书名列）");
       return;
     }
-    await syncState();
+    await confirmStateSave({ books });
     render();
     showToast(`Excel 导入成功：新增 ${imported} 本`);
   } catch (error) {
@@ -5485,6 +5591,7 @@ async function importDoubanCsv(file) {
     const iComment = col(["我的短评", "短评", "comment"]);
     const get = (r, i) => (i >= 0 ? String(r[i] || "").trim() : "");
 
+    const books = state.books.map((book) => ({ ...book }));
     let updated = 0, created = 0;
     const now = new Date().toISOString();
     for (const r of rows.slice(1)) {
@@ -5495,7 +5602,7 @@ async function importDoubanCsv(file) {
       const finishedAt = parseExcelDateToIso(get(r, iDate)) || "";
       const doubanComment = get(r, iComment); // 豆瓣「短评」→ 独立字段, 与 AI/手写「读后感」分开并存
 
-      const existing = state.books.find((b) => isSameBook(title, author, b.title, b.author));
+      const existing = books.find((b) => isSameBook(title, author, b.title, b.author));
       if (existing) {
         let touched = false;
         if (rating && !(existing.rating > 0)) { existing.rating = rating; touched = true; }
@@ -5505,7 +5612,7 @@ async function importDoubanCsv(file) {
         }
         if (touched) { existing.updatedAt = now; updated += 1; }
       } else {
-        state.books.unshift({
+        books.unshift({
           id: createId("book"), title, author,
           totalPages: 0, currentPage: 0, status: "finished", // 豆瓣「读过」= 已读完
           tags: [], notes: "", review: "", reviewIsAi: false, doubanComment, rating,
@@ -5516,7 +5623,7 @@ async function importDoubanCsv(file) {
       }
     }
     if (!updated && !created) { showToast("没有可导入的数据（可能都已填过，或书名列为空）"); return; }
-    await syncState();
+    await confirmStateSave({ books });
     render();
     showToast(`豆瓣导入完成：回填 ${updated} 本、新增 ${created} 本`);
   } catch (error) {
@@ -5645,17 +5752,18 @@ async function confirmShelfOcr() {
   }
   const status = els.shelfOcrStatus?.value || "wishlist";
   const now = new Date().toISOString();
+  const books = [...state.books];
   let created = 0, skipped = 0;
   for (const c of picked) {
     const title = c.title.trim();
     const author = c.author.trim();
     // Re-check against live state: the user may have edited a title into an
     // existing book, and picked rows can collide with each other.
-    if (state.books.some((x) => isSameBook(title, author, x.title, x.author))) {
+    if (books.some((x) => isSameBook(title, author, x.title, x.author))) {
       skipped += 1;
       continue;
     }
-    state.books.unshift({
+    books.unshift({
       id: createId("book"), title, author,
       totalPages: 0, currentPage: 0, status,
       tags: [], notes: "", review: "", reviewIsAi: false, doubanComment: "", rating: 0,
@@ -5670,11 +5778,15 @@ async function confirmShelfOcr() {
     showToast("勾选的书书单里都已有");
     return;
   }
-  await syncState();
-  render();
-  closeDialog(els.shelfOcrDialog);
-  shelfOcrCandidates = [];
-  showToast(skipped ? `已加入 ${created} 本，跳过 ${skipped} 本已有的` : `已加入 ${created} 本`);
+  try {
+    await confirmStateSave({ books });
+    render();
+    closeDialog(els.shelfOcrDialog);
+    shelfOcrCandidates = [];
+    showToast(skipped ? `已加入 ${created} 本，跳过 ${skipped} 本已有的` : `已加入 ${created} 本`);
+  } catch (error) {
+    showToast(`未加入书单：${error.message}。勾选已保留，可重试。`);
+  }
 }
 
 async function clearLogs() {
@@ -5846,6 +5958,7 @@ async function applyQuoteImageCrop() {
   canvas.height = sh;
   canvas.getContext("2d").drawImage(source, sx, sy, sw, sh, 0, 0, sw, sh);
   const croppedDataUrl = canvas.toDataURL("image/jpeg", QUOTE_IMAGE_QUALITY);
+  if (quoteCropState.target === "first") setSecondPageOcrRetry(null);
   image.cropDataUrl = croppedDataUrl;
   image.dataUrl = croppedDataUrl;
   image.cropRect = { ...quoteCropState.crop };
@@ -5887,6 +6000,7 @@ function buildOcrRequestOptions(dataUrl, metadata) {
 }
 
 async function handleQuoteImageChange(file) {
+  setSecondPageOcrRetry(null);
   if (pendingQuoteImage?.objectUrl) URL.revokeObjectURL(pendingQuoteImage.objectUrl);
   if (!file) {
     pendingQuoteImage = null;
@@ -5912,6 +6026,7 @@ async function handleQuoteImageChange(file) {
 }
 
 async function handleQuoteImage2Change(file) {
+  setSecondPageOcrRetry(null);
   if (pendingQuoteImage2?.objectUrl) URL.revokeObjectURL(pendingQuoteImage2.objectUrl);
   if (!file) {
     pendingQuoteImage2 = null;
@@ -5944,8 +6059,73 @@ async function loadQuoteImageSelection(files) {
   return selected.length;
 }
 
+function setSecondPageOcrRetry(retry) {
+  secondPageOcrRetry = retry;
+  const button = document.getElementById("retrySecondPageOcrBtn");
+  if (button) {
+    button.hidden = !retry;
+    button.classList?.toggle("is-hidden", !retry);
+  }
+}
+
+async function recognizeSecondPage(image, bookId) {
+  let dataUrl = quoteImageDataUrl(image);
+  if (!dataUrl && image?.compressionPromise) dataUrl = await image.compressionPromise;
+  if (!dataUrl) throw new Error("照片无法读取，请重新选择");
+  const upload = buildOcrRequestOptions(dataUrl, { bookId, engine: "fast", previewOnly: true });
+  const data = await apiFetch("/api/quotes/ocr", {
+    method: "POST",
+    headers: upload.headers,
+    body: upload.body,
+  }, true);
+  const text = String(data.recognizedText || "").trim();
+  if (!text) throw new Error("未识别到文字");
+  return text;
+}
+
+function showTwoPageOcrResult(firstPageText, secondPageText, firstPageRecognized) {
+  const pageBreak = endsWithSentencePunctuation(firstPageText) ? "\n\n" : "";
+  els.quoteContent.value = [firstPageText, secondPageText].filter(Boolean).join(pageBreak);
+  renderOcrLineSelector(firstPageText, secondPageText);
+  els.ocrStatus.textContent = firstPageRecognized ? "两页识别完成，文字已拼接。" : "第 2 页识别完成，第 1 页未识别到文字。";
+  showToast(els.ocrStatus.textContent);
+}
+
+function setOcrRecognitionBusy(busy) {
+  els.ocrButton.disabled = busy;
+  if (els.aiOcrButton) els.aiOcrButton.disabled = busy;
+  const retryButton = document.getElementById("retrySecondPageOcrBtn");
+  if (retryButton) retryButton.disabled = busy;
+}
+
+async function retrySecondPageOcr() {
+  if (els.ocrButton.disabled || !secondPageOcrRetry || !requireAuth("执行 OCR")) return;
+  const retry = secondPageOcrRetry;
+  const sameDraft = () => secondPageOcrRetry === retry && els.quoteDialog?.open !== false
+    && pendingQuoteImage2 === retry.image && pendingQuoteImage === retry.firstImage
+    && els.quoteForm.querySelector('[name="bookId"]')?.value === retry.bookId
+    && (els.quoteForm.querySelector('[name="id"]')?.value || "") === retry.quoteId;
+  if (!sameDraft()) return setSecondPageOcrRetry(null);
+  setOcrRecognitionBusy(true);
+  els.ocrStatus.textContent = "正在重试第 2 页…";
+  try {
+    const text = await recognizeSecondPage(retry.image, retry.bookId);
+    if (!sameDraft()) return;
+    const currentText = normalizeOcrText(els.quoteContent.value);
+    showTwoPageOcrResult(currentText === retry.expectedContent ? retry.firstPageText : currentText, text, retry.firstPageRecognized);
+    setSecondPageOcrRetry(null);
+  } catch (error) {
+    if (!sameDraft()) return;
+    els.ocrStatus.textContent = `第 2 页识别失败：${error.message}。可只重试第 2 页。`;
+    showToast(els.ocrStatus.textContent);
+  } finally {
+    setOcrRecognitionBusy(false);
+    loadRemoteLogs({ quiet: true }).catch(() => {});
+  }
+}
+
 async function runOcrFromImage(engine = "fast") {
-  if (!requireAuth("执行 OCR")) return;
+  if (els.ocrButton.disabled || !requireAuth("执行 OCR")) return;
   const isAi = engine === "ai";
   const bookId = String(els.quoteForm.querySelector('[name="bookId"]')?.value || "").trim();
   if (!bookId) {
@@ -5961,8 +6141,8 @@ async function runOcrFromImage(engine = "fast") {
     return;
   }
 
-  els.ocrButton.disabled = true;
-  if (els.aiOcrButton) els.aiOcrButton.disabled = true;
+  setSecondPageOcrRetry(null);
+  setOcrRecognitionBusy(true);
   els.ocrStatus.textContent = isAi ? "正在 AI 识别划线句…" : "正在快速识别整页…";
   try {
     let dataUrl = quoteImageDataUrl(pendingQuoteImage);
@@ -6036,7 +6216,6 @@ async function runOcrFromImage(engine = "fast") {
     if (data.status === "pending") {
       // AI path: result lands asynchronously, poll for it.
       scheduleOcrStatusRefresh();
-      await loadRemoteLogs();
       els.ocrStatus.textContent = "已开始 AI 识别划线句，可以继续编辑我的理解。";
       showToast("已开始 AI 识别划线句，可以继续编辑");
     } else {
@@ -6050,53 +6229,38 @@ async function runOcrFromImage(engine = "fast") {
       // OPT-109: keep page 1's raw OCR lines intact until page 2 completes.
       // renderOcrLineSelector() rebuilds quoteContent as a side effect, so
       // rendering page 1 before this request would flatten its line structure.
-      let didSecondPage = false;
-      if (pendingQuoteImage2) {
-        let dataUrl2 = quoteImageDataUrl(pendingQuoteImage2);
-        if (!dataUrl2 && pendingQuoteImage2.compressionPromise) {
-          dataUrl2 = await pendingQuoteImage2.compressionPromise;
+      const image2 = pendingQuoteImage2;
+      if (image2) {
+        const firstImage = pendingQuoteImage;
+        const stillSameDraft = () => els.quoteDialog?.open !== false && pendingQuoteImage === firstImage && pendingQuoteImage2 === image2
+          && els.quoteForm.querySelector('[name="bookId"]')?.value === bookId
+          && (els.quoteForm.querySelector('[name="id"]')?.value || "") === quoteId;
+        const afterFirstPage = normalizeOcrText(els.quoteContent.value);
+        els.ocrStatus.textContent = "正在识别第 2 页…";
+        try {
+          const text2 = await recognizeSecondPage(image2, bookId);
+          if (!stillSameDraft()) return;
+          const currentText = normalizeOcrText(els.quoteContent.value);
+          const firstPageText = guardPass && currentText === afterFirstPage ? recognized : currentText;
+          showTwoPageOcrResult(firstPageText, text2, data.status === "done" && Boolean(recognized));
+        } catch (error) {
+          if (!stillSameDraft()) return;
+          const currentText = normalizeOcrText(els.quoteContent.value);
+          const firstPageText = guardPass && currentText === afterFirstPage ? recognized : currentText;
+          if (guardPass && currentText === afterFirstPage) renderOcrLineSelector(recognized);
+          setSecondPageOcrRetry({
+            image: image2, firstImage, bookId, quoteId, firstPageText,
+            firstPageRecognized: data.status === "done" && Boolean(recognized),
+            expectedContent: normalizeOcrText(els.quoteContent.value),
+          });
+          const firstStatus = data.status === "done" && recognized ? "第 1 页结果已保留" : "第 1 页未识别到文字";
+          els.ocrStatus.textContent = `${firstStatus}；第 2 页识别失败：${error.message}。`;
+          showToast(els.ocrStatus.textContent);
         }
-        if (dataUrl2) {
-          els.ocrStatus.textContent = "正在识别第二页…";
-          try {
-            const upload2 = buildOcrRequestOptions(dataUrl2, {
-              quoteId: String(els.quoteForm.querySelector('[name="id"]')?.value || ""),
-              bookId, engine: "fast",
-              page: Number(els.quoteForm.querySelector('[name="page"]')?.value || 0),
-              kind: String(els.quoteForm.querySelector('[name="kind"]')?.value || "quote"),
-              content: "", reflection: "", tags: [], imageUrl: "",
-              filename: pendingQuoteImage2.name || "quote-image-2",
-            });
-            const data2 = await apiFetch("/api/quotes/ocr", {
-              method: "POST",
-              headers: upload2.headers,
-              body: upload2.body,
-            }, true);
-            if (data2.state) state = normalizeStateShape(data2.state);
-            const text2 = String(data2.recognizedText || "").trim();
-            if (text2) {
-              const firstPageText = guardPass ? recognized : currentVal;
-              // 两页原始行分别传给编辑面板，正文是否跨页连句在回写时决定。
-              // 若只有第二页识别到一行、面板不显示，也要保留识别结果。
-              const pageBreak = endsWithSentencePunctuation(firstPageText) ? "\n\n" : "";
-              els.quoteContent.value = [firstPageText, text2].filter(Boolean).join(pageBreak);
-              renderOcrLineSelector(firstPageText, text2);
-              didSecondPage = true;
-            }
-          } catch (e2) {
-            showToast("第二页识别失败：" + e2.message);
-          }
-        }
+        return;
       }
-      if (!didSecondPage && guardPass) {
-        // Single image, or page 2 failed/was empty: render page 1 exactly once.
-        renderOcrLineSelector(recognized);
-      }
-      await loadRemoteLogs();
-      if (didSecondPage) {
-        els.ocrStatus.textContent = "两页识别完成，文字已拼接。";
-        showToast("两页识别完成");
-      } else if (data.status === "done" && recognized) {
+      if (guardPass) renderOcrLineSelector(recognized);
+      if (data.status === "done" && recognized) {
         els.ocrStatus.textContent = "整页识别完成，可继续编辑；只想要划线句可点「AI 精识别」。";
         showToast("整页识别完成");
       } else {
@@ -6116,10 +6280,9 @@ async function runOcrFromImage(engine = "fast") {
     }
     els.ocrStatus.textContent = `${isAi ? "AI 识别" : "快速识别"}失败：${error.message}`;
     showToast(error.message);
-    await loadRemoteLogs();
   } finally {
-    els.ocrButton.disabled = false;
-    if (els.aiOcrButton) els.aiOcrButton.disabled = false;
+    setOcrRecognitionBusy(false);
+    loadRemoteLogs({ quiet: true }).catch(() => {});
   }
 }
 
@@ -6250,6 +6413,68 @@ function positionComboboxList(textInput, list) {
   }
 }
 
+// Keep focus in the text field; arrows announce the candidate, Enter commits
+// only an explicitly highlighted option, and Escape first closes the list.
+function makeConnectionComboboxKeys(textInput, list, { isOpen, openList, closeList }) {
+  let options = [];
+  let active = -1;
+  list.setAttribute("role", "listbox");
+  textInput.setAttribute("role", "combobox");
+  textInput.setAttribute("aria-autocomplete", "list");
+  if (list.id) textInput.setAttribute("aria-controls", list.id);
+  textInput.setAttribute("aria-expanded", "false");
+
+  function clearActive() {
+    options[active]?.node.classList.remove("is-keyboard-active");
+    textInput.removeAttribute?.("aria-activedescendant");
+    active = -1;
+  }
+
+  return {
+    reset() { clearActive(); options = []; },
+    opened() { textInput.setAttribute("aria-expanded", "true"); },
+    closed() { clearActive(); textInput.setAttribute("aria-expanded", "false"); },
+    add(node, pick, selected) {
+      node.id = `${list.id}-${options.length}`;
+      node.setAttribute("role", "option");
+      node.setAttribute("aria-selected", selected ? "true" : "false");
+      options.push({ node, pick });
+    },
+    handle(event) {
+      if (event.isComposing || event.keyCode === 229) return false;
+      const { key } = event;
+      if (key === "ArrowDown" || key === "ArrowUp") {
+        event.preventDefault();
+        if (!isOpen()) openList();
+        if (options.length) {
+          const next = active < 0
+            ? (key === "ArrowDown" ? 0 : options.length - 1)
+            : Math.min(options.length - 1, Math.max(0, active + (key === "ArrowDown" ? 1 : -1)));
+          clearActive();
+          active = next;
+          const node = options[active].node;
+          node.classList.add("is-keyboard-active");
+          textInput.setAttribute("aria-activedescendant", node.id);
+          node.scrollIntoView?.({ block: "nearest" });
+        }
+        return true;
+      }
+      if (key === "Enter" && isOpen() && options[active]) {
+        event.preventDefault();
+        options[active].pick();
+        return true;
+      }
+      if (key === "Escape" && isOpen()) {
+        event.preventDefault();
+        event.stopPropagation();
+        closeList();
+        return true;
+      }
+      return false;
+    },
+  };
+}
+
 // options.onPick:用户在下拉里选定一本书后的联动回调（如摘抄表单按书刷新标签推荐）。
 function initBookCombobox(wrapperEl, hiddenInput, includeWishlist = false, options = {}) {
   if (!wrapperEl || !hiddenInput) return;
@@ -6259,6 +6484,9 @@ function initBookCombobox(wrapperEl, hiddenInput, includeWishlist = false, optio
 
   let allBooks = [];
   let isOpen = false;
+  const keyboard = options.connection ? makeConnectionComboboxKeys(textInput, list, {
+    isOpen: () => isOpen, openList, closeList,
+  }) : null;
 
   function bookLabel(b) {
     // 存储约定是裸标题（见 formatBookTitle），显示时才包书名号；但历史上有些录入
@@ -6284,6 +6512,7 @@ function initBookCombobox(wrapperEl, hiddenInput, includeWishlist = false, optio
 
   function buildList(q = "") {
     const books = filteredBooks(q);
+    keyboard?.reset();
     list.innerHTML = "";
     if (!books.length) {
       const li = document.createElement("li");
@@ -6305,8 +6534,13 @@ function initBookCombobox(wrapperEl, hiddenInput, includeWishlist = false, optio
         li.appendChild(badge);
       }
       function doPick(e) { e.preventDefault(); pick(book); }
-      li.addEventListener("mousedown", doPick);
-      li.addEventListener("touchstart", doPick, { passive: false });
+      if (keyboard) {
+        keyboard.add(li, () => pick(book), book.id === hiddenInput.value);
+        li.addEventListener("click", doPick);
+      } else {
+        li.addEventListener("mousedown", doPick);
+        li.addEventListener("touchstart", doPick, { passive: false });
+      }
       list.appendChild(li);
     });
   }
@@ -6317,11 +6551,13 @@ function initBookCombobox(wrapperEl, hiddenInput, includeWishlist = false, optio
     list.classList.add("is-open"); // 先显示再定位，positionList 才能测到列表高度
     positionList();
     isOpen = true;
+    keyboard?.opened();
   }
 
   function closeList() {
     list.classList.remove("is-open");
     isOpen = false;
+    keyboard?.closed();
     _unregisterOpenCombobox(closeList);
   }
 
@@ -6333,6 +6569,13 @@ function initBookCombobox(wrapperEl, hiddenInput, includeWishlist = false, optio
   }
 
   textInput.addEventListener("focus", openList);
+  if (keyboard) textInput.addEventListener("keydown", (event) => {
+    if (keyboard.handle(event) || event.isComposing || event.keyCode === 229) return;
+    if (event.key === "Enter") {
+      event.preventDefault();
+      textInput.blur();
+    }
+  });
   textInput.addEventListener("input", () => {
     hiddenInput.value = "";
     buildList(textInput.value);
@@ -6341,7 +6584,7 @@ function initBookCombobox(wrapperEl, hiddenInput, includeWishlist = false, optio
   });
   textInput.addEventListener("blur", () => setTimeout(closeList, 200));
 
-  wrapperEl.closest(".dialog-form")?.addEventListener("scroll", () => {
+  wrapperEl.closest(".connection-form-body, .dialog-form")?.addEventListener("scroll", () => {
     if (isOpen) positionList();
   }, { passive: true });
   // iOS 键盘弹出/预测栏变化会移动输入框但不触发 dialog-form 滚动——在 visualViewport
@@ -6377,10 +6620,9 @@ function initQuoteCombobox(wrapperEl, hiddenInput, options = {}) {
   let allQuotes = [];
   let isOpen = false;
 
-  list.setAttribute("role", "listbox");
-  textInput.setAttribute("role", "combobox");
-  textInput.setAttribute("aria-autocomplete", "list");
-  textInput.setAttribute("aria-expanded", "false");
+  const keyboard = makeConnectionComboboxKeys(textInput, list, {
+    isOpen: () => isOpen, openList, closeList,
+  });
 
   // OCR 摘抄正文只存在 ocrText 里（content 为空），回落后标签才不会退化成「书名 · 」，
   // 搜索也才命中得到（OPT-111，与列表/详情/分享卡的 content || ocrText 口径一致）。
@@ -6463,6 +6705,7 @@ function initQuoteCombobox(wrapperEl, hiddenInput, options = {}) {
 
   function buildList(q = "") {
     const quotes = filteredQuotes(q);
+    keyboard.reset();
     list.innerHTML = "";
     if (!quotes.length) {
       const li = document.createElement("li");
@@ -6474,8 +6717,7 @@ function initQuoteCombobox(wrapperEl, hiddenInput, options = {}) {
     quotes.forEach((quote) => {
       const li = document.createElement("li");
       li.className = "book-combobox-item quote-combobox-option" + (quote.id === hiddenInput.value ? " is-selected" : "");
-      li.setAttribute("role", "option");
-      li.setAttribute("aria-selected", quote.id === hiddenInput.value ? "true" : "false");
+      keyboard.add(li, () => pick(quote), quote.id === hiddenInput.value);
       li.dataset.label = quoteLabel(quote);
 
       const book = state.books.find((item) => item.id === quote.bookId);
@@ -6505,13 +6747,13 @@ function initQuoteCombobox(wrapperEl, hiddenInput, options = {}) {
     list.classList.add("is-open"); // 先显示再定位，positionList 才能测到列表高度
     positionList();
     isOpen = true;
-    textInput.setAttribute("aria-expanded", "true");
+    keyboard.opened();
   }
 
   function closeList() {
     list.classList.remove("is-open");
     isOpen = false;
-    textInput.setAttribute("aria-expanded", "false");
+    keyboard.closed();
     _unregisterOpenCombobox(closeList);
   }
 
@@ -6520,6 +6762,7 @@ function initQuoteCombobox(wrapperEl, hiddenInput, options = {}) {
     textInput.value = quoteLabel(quote);
     clearButton?.classList.remove("is-hidden");
     closeList();
+    options.onPick?.(quote);
   }
 
   textInput.addEventListener("focus", openList);
@@ -6530,18 +6773,17 @@ function initQuoteCombobox(wrapperEl, hiddenInput, options = {}) {
     else positionList();
   });
   textInput.addEventListener("keydown", (event) => {
-    if (event.key !== "Enter") return;
+    if (event.isComposing || event.keyCode === 229 || keyboard.handle(event) || event.key !== "Enter") return;
     // iOS 键盘「完成」会提交所在 form。搜索框内按下时只收起键盘，既不提交关联，
     // 也不猜测用户想选哪一条；候选列表继续保留，便于无遮挡地滑动后明确点选。
     event.preventDefault();
     event.stopPropagation();
+    if (!isOpen) openList();
     textInput.blur();
     // Safari 收起软键盘后 visualViewport 的最终尺寸通常晚于 keydown/blur；延后再构建
     // 与定位一次，避免使用键盘尚在时的旧视口。列表本身不依赖 blur 保活。
     setTimeout(() => {
-      buildList(textInput.value);
-      if (!isOpen) openList();
-      else positionList();
+      if (isOpen) positionList();
     }, 350);
   });
 
@@ -6553,7 +6795,7 @@ function initQuoteCombobox(wrapperEl, hiddenInput, options = {}) {
     });
   }
 
-  wrapperEl.closest(".dialog-form")?.addEventListener("scroll", () => {
+  wrapperEl.closest(".connection-form-body, .dialog-form")?.addEventListener("scroll", () => {
     if (isOpen) positionList();
   }, { passive: true });
   // iOS 键盘弹出/预测栏变化会移动输入框但不触发 dialog-form 滚动——在 visualViewport
@@ -6602,6 +6844,58 @@ let connSourceQuoteComboWrap = null;
 let connTargetBookComboWrap = null;
 let connTargetQuoteComboWrap = null;
 
+let connectionInitialDraft = "";
+
+function connectionDraftSnapshot() {
+  const form = els.connectionForm;
+  const read = (name) => form?.querySelector(`[name="${name}"]`)?.value || "";
+  const sourceType = read("sourceType");
+  const targetType = read("targetType");
+  return JSON.stringify([
+    sourceType, read(sourceType === "quote" ? "sourceQuoteId" : "sourceId"),
+    targetType, read(targetType === "quote" ? "targetQuoteId" : "targetId"),
+    read("kind"), read("thought").trim(), read("tags").trim(),
+  ]);
+}
+
+function showPreparedConnectionDialog(hasSource) {
+  const source = document.getElementById("connectionSourceDetails");
+  if (source) source.open = !hasSource;
+  updateConnectionSourceSummary();
+  const status = document.getElementById("connectionSaveStatus");
+  if (status) status.textContent = "";
+  connectionInitialDraft = connectionDraftSnapshot();
+  els.connectionDialog.showModal();
+  const body = els.connectionForm?.querySelector(".connection-form-body");
+  if (body) {
+    body.scrollTop = 0;
+    body.focus?.({ preventScroll: true });
+  }
+}
+
+function updateConnectionSourceSummary() {
+  const type = document.getElementById("connSourceType")?.value;
+  const wrap = type === "quote" ? connSourceQuoteComboWrap : connSourceBookComboWrap;
+  const control = wrap?.querySelector(".book-combobox-input");
+  const selected = wrap?.querySelector('input[type="hidden"]')?.value;
+  const summary = document.getElementById("connectionSourceValue");
+  if (summary) summary.textContent = selected ? (control?.value || "") : "";
+}
+
+function requestCloseConnectionDialog() {
+  if (els.connectionDialog?.dataset?.saving === "true") return;
+  if (connectionDraftSnapshot() === connectionInitialDraft) {
+    closeDialog(els.connectionDialog);
+    return;
+  }
+  if (els.confirmDialog?.open) return;
+  showConfirmDialog({
+    message: "关联尚未保存，关闭会放弃本次修改。继续编辑还是放弃？",
+    confirmLabel: "放弃修改",
+    onConfirm: () => closeDialog(els.connectionDialog),
+  });
+}
+
 function resetTargetQuoteScope(targetBookId = "") {
   const select = document.getElementById("connTargetQuoteScope");
   if (!select) return;
@@ -6633,6 +6927,7 @@ function openConnectionDialog({ sourceType, sourceId, targetType, targetId } = {
     ? state.quotes.find((quote) => quote.id === targetId)
     : null;
   resetTargetQuoteScope(presetTargetQuote?.bookId || "");
+  els.connectionForm.querySelector('[name="kind"]').value = "异曲同工";
   els.connectionForm.querySelector('[name="thought"]').value = "";
   els.connectionForm.querySelector('[name="tags"]').value = "";
   toggleConnComboboxes("source", sourceType || "book");
@@ -6647,7 +6942,7 @@ function openConnectionDialog({ sourceType, sourceId, targetType, targetId } = {
   } else if (targetType === "quote" && targetId) {
     connTargetQuoteComboWrap?._comboboxSetValue?.(targetId);
   }
-  els.connectionDialog.showModal();
+  showPreparedConnectionDialog(Boolean(sourceId));
 }
 
 function toggleConnComboboxes(side, type) {
@@ -6662,6 +6957,8 @@ function toggleConnComboboxes(side, type) {
     quoteWrap.classList.add("is-hidden");
   }
 }
+
+let connectionDraftSaveId = "";
 
 async function addConnection(formData) {
   if (!requireAuth("保存关联")) return;
@@ -6684,34 +6981,55 @@ async function addConnection(formData) {
   if (sourceType === targetType && sourceId === targetId) { showToast("来源和目标不能相同"); return; }
   if (!thought) { showToast("请填写你的想法"); return; }
 
-  const connectionsBefore = structuredClone(state.connections || []);
-  if (connId) {
-    const idx = (state.connections || []).findIndex((c) => c.id === connId);
-    if (idx !== -1) {
-      state.connections[idx] = { ...state.connections[idx], sourceType, sourceId, targetType, targetId, kind, thought, tags };
-    }
-  } else {
-    const conn = {
-      id: `conn-${Date.now().toString(16)}${Math.random().toString(16).slice(2, 8)}`,
-      sourceType, sourceId, targetType, targetId, kind, thought, tags,
-      createdAt: new Date().toISOString(),
-    };
-    state.connections = [conn, ...(state.connections || [])];
+  const current = state.connections || [];
+  // Keep a new association's ID stable across an uncertain reply: if the
+  // server wrote it before the network dropped, retry updates that same row.
+  const id = connId || (connectionDraftSaveId || (connectionDraftSaveId = createId("conn")));
+  const existing = current.find((c) => c.id === id);
+  if (connId && !existing) {
+    showToast("这条关联已在其他设备删除，当前修改未保存");
+    return;
   }
-
+  const connection = {
+    ...(existing || { id, createdAt: new Date().toISOString() }),
+    sourceType, sourceId, targetType, targetId, kind, thought, tags,
+  };
+  const connections = existing
+    ? current.map((item) => item.id === id ? connection : item)
+    : [connection, ...current];
+  const status = document.getElementById("connectionSaveStatus");
+  const controller = typeof AbortController === "function" ? new AbortController() : null;
+  const slow = setTimeout(() => {
+    if (status) status.textContent = "网络较慢，仍在确认。请勿重复提交。";
+  }, 1200);
+  const deadline = controller ? setTimeout(() => controller.abort(), 12000) : null;
+  if (status) status.textContent = "正在确认保存…";
   try {
-    const result = await syncState();
+    const result = await syncState({ connections }, { signal: controller?.signal });
     if (!result?.saved) {
-      showToast(connId ? "关联未更新，请根据最新数据重试" : "关联未保存，请根据最新数据重试");
+      const message = connId ? "关联未更新，请根据最新数据重试" : "关联未保存，请根据最新数据重试";
+      if (status) status.textContent = message;
+      showToast(message);
       return;
     }
+    if (status) status.textContent = "";
     closeDialog(els.connectionDialog);
-    render();
+    renderConnections();
+    renderSummary();
     if (!connId) activateTab("connections");
+    // Keep quote link badges in sync without making the dialog wait for the
+    // hidden list to rebuild before the first post-save paint.
+    requestAnimationFrame(() => setTimeout(renderQuotes, 0));
     showToast(connId ? "关联已更新" : "关联已保存");
   } catch (error) {
-    state.connections = connectionsBefore;
-    showToast(error.message);
+    const message = controller?.signal.aborted
+      ? "未收到保存确认，输入已保留，可重试"
+      : `未收到保存确认，输入已保留：${error.message || "请重试"}`;
+    if (status) status.textContent = message;
+    showToast(message);
+  } finally {
+    clearTimeout(slow);
+    if (deadline !== null) clearTimeout(deadline);
   }
 }
 
@@ -6720,18 +7038,18 @@ async function deleteConnection(connId) {
   showConfirmDialog({
     message: "确定删除这条关联记录吗？",
     onConfirm: async () => {
-      const connectionsBefore = structuredClone(state.connections || []);
-      state.connections = (state.connections || []).filter((c) => c.id !== connId);
+      const connections = (state.connections || []).filter((c) => c.id !== connId);
       try {
-        const result = await syncState();
+        const result = await syncState({ connections });
         if (!result?.saved) {
           showToast("关联未删除，请根据最新数据重试");
           return;
         }
         renderConnections();
+        renderQuotes();
+        renderSummary();
         showToast("关联已删除");
       } catch (error) {
-        state.connections = connectionsBefore;
         renderConnections();
         showToast(error.message);
       }
@@ -6769,7 +7087,7 @@ function openConnectionForEdit(connId) {
   } else {
     connTargetQuoteComboWrap?._comboboxSetValue?.(conn.targetId);
   }
-  els.connectionDialog.showModal();
+  showPreparedConnectionDialog(Boolean(conn.sourceId));
 }
 
 function bindEvents() {
@@ -6787,9 +7105,9 @@ function bindEvents() {
   connSourceQuoteComboWrap = document.querySelector("#connSourceQuoteCombobox");
   connTargetBookComboWrap = document.querySelector("#connTargetBookCombobox");
   connTargetQuoteComboWrap = document.querySelector("#connTargetQuoteCombobox");
-  initBookCombobox(connSourceBookComboWrap, document.getElementById("connSourceBookId"), true);
-  initBookCombobox(connTargetBookComboWrap, document.getElementById("connTargetBookId"), true);
-  initQuoteCombobox(connSourceQuoteComboWrap, document.getElementById("connSourceQuoteId"));
+  initBookCombobox(connSourceBookComboWrap, document.getElementById("connSourceBookId"), true, { connection: true, onPick: updateConnectionSourceSummary });
+  initBookCombobox(connTargetBookComboWrap, document.getElementById("connTargetBookId"), true, { connection: true });
+  initQuoteCombobox(connSourceQuoteComboWrap, document.getElementById("connSourceQuoteId"), { onPick: updateConnectionSourceSummary });
   initQuoteCombobox(connTargetQuoteComboWrap, document.getElementById("connTargetQuoteId"), {
     scopeSelect: document.getElementById("connTargetQuoteScope"),
     sourceQuoteId: () => document.getElementById("connSourceQuoteId")?.value || "",
@@ -6832,14 +7150,19 @@ function bindEvents() {
 
   els.openConnectionDialogBtn?.addEventListener("click", () => openConnectionDialog());
 
+  els.connectionDialog?.addEventListener("close", () => {
+    connectionDraftSaveId = "";
+    const status = document.getElementById("connectionSaveStatus");
+    if (status) status.textContent = "";
+  });
   els.connectionForm?.addEventListener("submit", (event) => {
     event.preventDefault();
-    const btn = els.connectionForm.querySelector('[type="submit"]');
-    withSavingState(btn, "保存中…", () => addConnection(new FormData(els.connectionForm)));
+    submitDialogSave(els.connectionForm, addConnection);
   });
 
   document.getElementById("connSourceType")?.addEventListener("change", (e) => {
     toggleConnComboboxes("source", e.target.value);
+    updateConnectionSourceSummary();
   });
   document.getElementById("connTargetType")?.addEventListener("change", (e) => {
     toggleConnComboboxes("target", e.target.value);
@@ -7011,6 +7334,13 @@ function bindEvents() {
     button.addEventListener("click", () => closeDialog(document.getElementById(button.dataset.closeDialog)));
   });
 
+  document.getElementById("connectionCancelBtn")?.addEventListener("click", requestCloseConnectionDialog);
+  els.connectionDialog?.addEventListener("cancel", (event) => {
+    event.preventDefault();
+    requestCloseConnectionDialog();
+  });
+  els.connectionDialog?.addEventListener("close", () => _activeComboboxCloser?.());
+
   // 摘抄对话框的两个关闭入口（取消按钮 / Esc）统一走 requestCloseQuoteDialog：
   // 新增流程已有照片 / 识别内容时先弹「保存卡片 / 继续编辑 / 放弃」确认，防止误触丢卡。
   els.quoteCancelBtn?.addEventListener("click", () => requestCloseQuoteDialog());
@@ -7026,18 +7356,17 @@ function bindEvents() {
 
   els.bookForm?.addEventListener("submit", (event) => {
     event.preventDefault();
-    const btn = els.bookForm.querySelector('[type="submit"]');
-    withSavingState(btn, "保存中…", () => addBook(new FormData(els.bookForm)));
+    submitDialogSave(els.bookForm, addBook);
   });
   els.sessionForm?.addEventListener("submit", (event) => {
     event.preventDefault();
-    const btn = els.sessionForm.querySelector('[type="submit"]');
-    withSavingState(btn, "保存中…", () => addSession(new FormData(els.sessionForm)));
+    submitDialogSave(els.sessionForm, addSession);
   });
   els.quoteForm?.addEventListener("submit", (event) => {
     event.preventDefault();
-    const btn = els.quoteForm.querySelector('[type="submit"]');
-    withSavingState(btn, "保存中…", () => addQuote(new FormData(els.quoteForm)));
+    if (els.quoteDialog?.dataset.saving === "true") return;
+    if (els.ocrButton?.disabled) { showToast("照片仍在识别，请等结果出现后再保存"); return; }
+    submitDialogSave(els.quoteForm, addQuote);
   });
 
   document.getElementById("quoteTagChips")?.addEventListener("click", (e) => {
@@ -7108,8 +7437,7 @@ function bindEvents() {
   });
   els.bookEditForm?.addEventListener("submit", (event) => {
     event.preventDefault();
-    const btn = els.bookEditForm.querySelector('[type="submit"]');
-    withSavingState(btn, "保存中…", () => saveBookEdit(new FormData(els.bookEditForm)));
+    submitDialogSave(els.bookEditForm, saveBookEdit);
   });
 
   els.meAvatarBtn?.addEventListener("click", openMeDrawer);
@@ -7134,10 +7462,14 @@ function bindEvents() {
       return;
     }
     if (event.target.dataset.deleteMemory) {
-      state.memories = (state.memories || []).filter((item) => item.id !== id);
-      await syncState();
-      renderMemories();
-      renderSummary();
+      try {
+        const memories = (state.memories || []).filter((item) => item.id !== id);
+        await confirmStateSave({ memories });
+        renderMemories();
+        renderSummary();
+      } catch (error) {
+        showToast(error.message);
+      }
     }
   });
   els.meDrawerOverlay?.addEventListener("click", closeMeDrawer);
@@ -7173,6 +7505,8 @@ function bindEvents() {
       });
     });
   });
+  document.getElementById("sessionReconnectBtn")?.addEventListener("click", () => loadSession());
+  document.getElementById("retrySecondPageOcrBtn")?.addEventListener("click", () => retrySecondPageOcr());
   els.ocrButton?.addEventListener("click", () => runOcrFromImage("fast"));
   els.aiOcrButton?.addEventListener("click", () => runOcrFromImage("ai"));
   els.bookOcrButton?.addEventListener("click", () => runBookOcr());
@@ -7273,7 +7607,8 @@ function bindEvents() {
       shelfOcrCandidates[authorIndex].author = event.target.value;
     }
   });
-  els.shelfOcrConfirmBtn?.addEventListener("click", () => confirmShelfOcr());
+  els.shelfOcrConfirmBtn?.addEventListener("click", () =>
+    runDialogSave(els.shelfOcrDialog, els.shelfOcrDialog, els.shelfOcrConfirmBtn, "加入中…", confirmShelfOcr));
 
   // OPT-001: books-page secondary entry opens a guide dialog first (format
   // help + downloadable template); "选择文件" forwards to the drawer's hidden
@@ -7444,4 +7779,5 @@ maybeOpenResetPasswordDialog();
 maybeShowPlusReturnToast();
 if (typeof window !== "undefined" && window.addEventListener) {
   window.addEventListener("hashchange", maybeOpenResetPasswordDialog);
+  window.addEventListener("online", () => { if (authToken && sessionNeedsRetry) loadSession(); });
 }

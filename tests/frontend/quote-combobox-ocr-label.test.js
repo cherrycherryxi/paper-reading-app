@@ -13,6 +13,7 @@ function createElementStub(tagName = "div") {
   let innerHTML = "";
   const classes = new Set();
   const listeners = {};
+  const attrs = new Map();
   return {
     tagName: tagName.toUpperCase(),
     className: "", textContent: "", value: "", scrollHeight: 0,
@@ -29,7 +30,9 @@ function createElementStub(tagName = "div") {
     dispatch(type, e = {}) { (listeners[type] || []).forEach((fn) => fn(e)); },
     getBoundingClientRect() { return { top: 100, bottom: 140, left: 20, width: 300 }; },
     querySelector() { return null; }, querySelectorAll() { return []; },
-    showModal() {}, close() {}, setAttribute() {}, closest() { return null; }, focus() {},
+    showModal() {}, close() {}, setAttribute(k, v) { attrs.set(k, String(v)); },
+    getAttribute(k) { return attrs.get(k) ?? null; }, removeAttribute(k) { attrs.delete(k); },
+    closest() { return null; }, focus() {},
     blur() { this.dispatch("blur"); },
   };
 }
@@ -84,6 +87,7 @@ function mountQuoteCombobox(quotes, { books, scope = "all", sourceQuoteId = "" }
 
   const textInput = createElementStub("input");
   const list = createElementStub("ul");
+  list.id = "connTargetQuoteOptions";
   const clearButton = createElementStub("button");
   const wrapper = createElementStub("div");
   wrapper.querySelector = (sel) => {
@@ -309,4 +313,22 @@ test("OPT-111: 恰好 70 字不加省略号（边界）", () => {
   c.open();
 
   assert.equal(c.labels()[0], `置身事内 · ${exact}`, "70 字整不应加「…」");
+});
+
+test("bug-625: arrow keys announce and select only an explicitly highlighted quote", () => {
+  const c = mountQuoteCombobox([TYPED_QUOTE]);
+  c.open();
+  const option = c.list.children[0];
+  const key = (value) => c.textInput.dispatch("keydown", {
+    key: value, preventDefault() {}, stopPropagation() {},
+  });
+  assert.equal(c.textInput.getAttribute("aria-controls"), c.list.id);
+  assert.equal(c.textInput.getAttribute("aria-activedescendant"), null);
+  key("ArrowDown");
+  assert.equal(c.textInput.getAttribute("aria-activedescendant"), option.id);
+  assert.equal(c.hiddenInput.value, "");
+  key("Enter");
+  assert.equal(c.hiddenInput.value, "q-typed");
+  assert.equal(c.textInput.getAttribute("aria-activedescendant"), null);
+  assert.equal(c.textInput.getAttribute("aria-expanded"), "false");
 });

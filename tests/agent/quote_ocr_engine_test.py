@@ -174,6 +174,34 @@ class QuoteOcrEngineRoutingTests(unittest.TestCase):
         self.assertEqual(quote["ocrStatus"], "done")
         self.assertEqual(quote["ocrSource"], "本地 OCR (Tesseract)")
 
+    def test_second_page_preview_does_not_change_the_first_page_draft(self):
+        conn = app_server.get_conn()
+        initial = app_server.load_state(conn, self.user_id)
+        initial["quotes"] = [{
+            "id": "q1", "bookId": "book-1", "content": "原有第一页",
+            "imageUrl": "/media/user-test/first.jpg", "reflection": "不要覆盖",
+        }]
+        app_server.save_state(conn, self.user_id, initial)
+        previous = app_server.load_state(conn, self.user_id)
+        previous_version = app_server.state_version(conn, self.user_id)
+        conn.close()
+
+        result = app_server.OcrExtractionResult("第二页文本", [], False)
+        with mock.patch.object(app_server, "run_fast_ocr", return_value=(result, "快速识别")) as ocr, \
+             mock.patch.object(app_server, "save_image", side_effect=AssertionError("must not persist second image")):
+            status, data = self._post_ocr({"engine": "fast", "previewOnly": True, "quoteId": "q1"})
+        self.assertEqual(status, 200)
+        self.assertEqual(data["recognizedText"], "第二页文本")
+        self.assertNotIn("state", data)
+        self.assertNotIn("stateVersion", data)
+        ocr.assert_called_once_with(TINY_DATA_URL)
+        conn = app_server.get_conn()
+        try:
+            self.assertEqual(app_server.load_state(conn, self.user_id), previous)
+            self.assertEqual(app_server.state_version(conn, self.user_id), previous_version)
+        finally:
+            conn.close()
+
     def test_explicit_fast_engine(self):
         app_server.call_tesseract_ocr = lambda *a, **k: app_server.OcrExtractionResult("文本", [], False)
         with mock.patch.object(app_server, "BAIDU_OCR_API_KEY", ""), \

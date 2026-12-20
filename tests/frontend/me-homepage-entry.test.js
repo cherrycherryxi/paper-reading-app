@@ -35,7 +35,7 @@ test("OPT-157: 保存或删除长期记忆后同步刷新主页摘要", () => {
 
   const deleteMemory = appJs.match(/if \(event\.target\.dataset\.deleteMemory\) \{[\s\S]*?\n    \}/m);
   assert.ok(deleteMemory, "删除长期记忆分支应存在");
-  assert.match(deleteMemory[0], /await syncState\(\);\s*renderMemories\(\);\s*renderSummary\(\);/);
+  assert.match(deleteMemory[0], /await confirmStateSave\(\{ memories \}\);\s*renderMemories\(\);\s*renderSummary\(\);/);
 });
 
 test("OPT-157: 导入入口未登录时统一降级到账号抽屉", () => {

@@ -123,7 +123,7 @@ render = function () {};
 activateTab = function () {};
 showToast = function (m) { globalThis.__lastToast = m; };
 renderTimeline = function () {};
-syncState = async function () {};
+syncState = async function (changes) { state = { ...state, ...changes }; return { saved: true }; };
 closeDialog = function () {};
 resetBookEditDraft = function () {};
 restoreEditedBookPosition = function () {};

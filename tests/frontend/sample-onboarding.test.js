@@ -197,7 +197,7 @@ test("结构：loadSession/logout 未登录路径都会触发 demo 预览", () =
   assert.match(appSource, /activateTab\("me"\);\s*\n\s*loadDemoPreview\(\)/,
     "logout 后须调 loadDemoPreview（与新访客一致）");
   // 安全：syncState 对未登录早退，示例永不落库
-  assert.match(appSource, /async function syncState\(\)\s*\{\s*\n\s*if \(!currentUser\?\.id\) return;/,
+  assert.match(appSource, /async function syncState\([^\n]*\)\s*\{\s*\n\s*if \(!currentUser\?\.id\) return/,
     "syncState 必须对未登录早退，保证示例预览绝不持久化");
 });
 

@@ -3067,6 +3067,70 @@ dialog::backdrop {
   justify-content: flex-end;
 }
 
+/* Keep association actions visible while its fields/inline search results scroll. */
+#connectionForm {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  padding: 0;
+  max-height: calc(100vh - 28px);
+  max-height: calc(100dvh - 28px);
+  overflow: hidden;
+}
+
+.connection-form-body {
+  display: grid;
+  gap: 14px;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  padding: var(--space-lg);
+  -webkit-overflow-scrolling: touch;
+}
+
+.connection-form-body > *,
+.connection-source-summary > * {
+  min-width: 0;
+}
+
+.connection-form-footer {
+  flex: none;
+  background: var(--color-surface);
+  border-top: 1px solid var(--color-border);
+  padding: 10px var(--space-lg) max(10px, env(safe-area-inset-bottom));
+}
+
+.connection-save-status {
+  margin: 0 0 8px;
+  font-size: 0.875rem;
+}
+.connection-save-status:empty { margin: 0; }
+
+.connection-source-summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  cursor: pointer;
+  list-style: none;
+}
+.connection-source-summary::-webkit-details-marker { display: none; }
+#connectionSourceValue {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.connection-source-edit { text-decoration: underline; }
+#connectionSourceDetails[open] .connection-source-edit { visibility: hidden; }
+
+.book-combobox-item.is-keyboard-active {
+  background: var(--color-surface-alt);
+  outline: 2px solid var(--color-ink);
+  outline-offset: -2px;
+}
+
 /* OPT-027: detail dialogs are the action center — stack their full action set
    vertically with one clear primary, so hierarchy reads at any width instead of
    wrapping into a row of equal-weight blocks. */
