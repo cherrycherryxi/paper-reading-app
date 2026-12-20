@@ -70,3 +70,48 @@ test("handoff is in the daily chat, and opens only a fixed noreferrer ChatGPT UR
   assert.match(html, /<dialog id="chatGptHandoffDialog"[\s\S]*?<textarea id="chatGptHandoffPreview"[^>]*\breadonly\b/);
   assert.match(html, /href="https:\/\/chatgpt\.com\/" target="_blank" rel="noopener noreferrer"/);
 });
+
+test("book notes count includes remarks and reviews even without standalone note cards", () => {
+  const packet = build({ books: state.books, quotes: [] }, { type: "book", bookId: "b1" }, [], "");
+  const notes = packet.sections.find((section) => section.key === "notes");
+  assert.equal(notes.label, "本书笔记与读后感（2 项）");
+  assert.match(notes.markdown, /书籍备注[\s\S]*读后感/);
+});
+
+test("handoff keeps a labelled selection group and separates the iOS Universal Link from the web", () => {
+  assert.match(html, /<header class="chat-gpt-handoff-header">[\s\S]*?id="chatGptHandoffClose"[^>]*aria-label="关闭"[\s\S]*?<\/header>/);
+  assert.match(html, /<fieldset id="chatGptHandoffOptions"><legend>带上这些内容<\/legend><div id="chatGptHandoffChoices"><\/div><\/fieldset>/);
+  assert.match(html, /id="chatGptHandoffApp"[^>]*href="https:\/\/chatgpt\.com\/open-app"[^>]*>打开 ChatGPT App/);
+  assert.match(html, /href="https:\/\/chatgpt\.com\/"[^>]*>打开网页版/);
+});
+
+test("legacy copy selects only the requested text inside the dialog and checks whether copy succeeded", () => {
+  let focused = "button";
+  let command = "";
+  let copied = "";
+  let removed = false;
+  let start;
+  let end;
+  const input = {
+    style: {}, focus() { focused = "textarea"; }, select() {},
+    setSelectionRange(a, b) { start = a; end = b; },
+    remove() { removed = true; },
+  };
+  const dialog = { appendChild(node) { assert.equal(node, input); } };
+  let copyAllowed = true;
+  const document = {
+    activeElement: { focus() { focused = "button"; } },
+    createElement(tag) { assert.equal(tag, "textarea"); return input; },
+    execCommand(name) { command = name; copied = input.value.slice(start, end); return copyAllowed; },
+  };
+  const code = js.slice(js.indexOf("  function copyHandoffTextLegacy("), js.indexOf("  function bindChatGptHandoff("));
+  const copy = vm.runInNewContext(code + "\ncopyHandoffTextLegacy", { document });
+  assert.equal(copy(dialog, "摘抄\n当前问题"), true);
+  assert.equal(command, "copy");
+  assert.equal(copied, "摘抄\n当前问题");
+  assert.equal(input.readOnly, true);
+  assert.equal(removed, true);
+  assert.equal(focused, "button");
+  copyAllowed = false;
+  assert.equal(copy(dialog, "不要误报成功"), false);
+});
