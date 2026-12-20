@@ -206,7 +206,10 @@
               <textarea id="chatInput" rows="1" placeholder="输入你的问题或想法…"></textarea>
               <button id="chatSendBtn" class="button button-primary" type="button">发送</button>
             </div>
-            <button id="chatResearchModeBtn" class="chat-research-trigger" type="button">✦ 深入研究</button>
+            <div class="chat-composer-tools">
+              <button id="chatResearchModeBtn" class="chat-research-trigger" type="button">✦ 深入研究</button>
+              <button id="chatGptHandoffBtn" class="chat-research-trigger chat-gpt-handoff-btn" type="button" aria-haspopup="dialog" hidden>带上下文去 ChatGPT ↗</button>
+            </div>
           </div>
           <div id="chatResearchWorkspace" class="research-workspace" aria-labelledby="researchWorkspaceTitle" hidden>
             <div class="research-workspace-header">
@@ -704,6 +707,28 @@
           <button class="button button-ghost" id="quoteCropCancelButton" type="button">取消</button>
           <button class="button button-primary" id="quoteCropApplyButton" type="button">使用裁剪图片</button>
         </div>
+      </div>
+    </dialog>
+
+    <dialog id="chatGptHandoffDialog" aria-labelledby="chatGptHandoffTitle">
+      <div class="dialog-form chat-gpt-handoff">
+        <header class="section-head">
+          <div>
+            <h2 id="chatGptHandoffTitle">带上下文去 ChatGPT</h2>
+            <p>由你选择要带走的内容。ReadJot 不会自动上传或发送。</p>
+          </div>
+          <button id="chatGptHandoffClose" class="button button-ghost button-small" type="button" autofocus>关闭</button>
+        </header>
+        <fieldset id="chatGptHandoffOptions"><legend>包含内容</legend></fieldset>
+        <p id="chatGptHandoffInfo" class="chat-gpt-handoff-info" aria-live="polite"></p>
+        <label for="chatGptHandoffPreview">发送前预览</label>
+        <textarea id="chatGptHandoffPreview" rows="8" readonly spellcheck="false"></textarea>
+        <div class="chat-gpt-handoff-actions">
+          <button id="chatGptHandoffCopy" class="button button-primary" type="button">复制上下文</button>
+          <button id="chatGptHandoffDownload" class="button button-ghost" type="button">下载 Markdown</button>
+          <a class="button button-ghost" href="https://chatgpt.com/" target="_blank" rel="noopener noreferrer">打开 ChatGPT ↗</a>
+        </div>
+        <p id="chatGptHandoffFeedback" class="chat-gpt-handoff-info" role="status"></p>
       </div>
     </dialog>
 
