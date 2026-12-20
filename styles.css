@@ -5093,6 +5093,59 @@ body.is-admin .admin-only { display: revert; }
   outline-offset: 2px;
 }
 
+
+.chat-composer-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 16px;
+}
+.chat-gpt-handoff-btn {
+  color: var(--color-ink);
+}
+.chat-gpt-handoff {
+  display: grid;
+  gap: 10px;
+}
+.chat-gpt-handoff .section-head {
+  align-items: flex-start;
+}
+.chat-gpt-handoff .section-head p,
+.chat-gpt-handoff-info {
+  margin: 0;
+  font-size: 0.875rem;
+  color: var(--color-ink-secondary);
+}
+.chat-gpt-handoff #chatGptHandoffOptions {
+  margin: 0;
+  padding: 4px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+#chatGptHandoffOptions label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+}
+#chatGptHandoffPreview {
+  width: 100%;
+  resize: vertical;
+  font-size: 16px;
+}
+.chat-gpt-handoff-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.chat-gpt-handoff-actions > * {
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+}
+
 .chat-research-suggestion {
   display: flex;
   align-items: center;
