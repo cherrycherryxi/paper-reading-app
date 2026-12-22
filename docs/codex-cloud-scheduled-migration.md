@@ -1,3 +1,7 @@
+# 2026-12-22: superseded — historical migration record
+
+All old Scheduled + Cloud lanes remain paused; do not follow the historical enablement instructions below. Use scripts/codex/README.md and the current skill. A separately authorized manual canary and separate non-admin credential are required.
+
 # Codex Cloud Scheduled 夜间 Agent
 
 ## 目标架构

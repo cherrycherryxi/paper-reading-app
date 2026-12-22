@@ -62,7 +62,7 @@ for sha, subject, title, body in user_changes:
     blocks.append(f"### {title}\n\n"
                   f"**本次变化**：{subject}。\n\n"
                   f"**实现依据**：{detail if detail else '提交未提供正文说明；请查看提交和下方文件清单。'}\n\n"
-                  f"**发布结果**：已随本版本进入生产；接口与公网入口由发布脚本校验。\n\n"
+                  f"**发布结果**：拟随本版本进入生产；实际结果须以发布脚本的验证为准。\n\n"
                   f"_追溯：`{sha}`_")
 change_details = "\n\n".join(blocks) or "本次没有面向用户的功能提交；仅包含维护性变更。"
 commit_list = "\n".join(f"- `{sha}` {subject}" for sha, subject, _, _ in user_changes) or "- 无"

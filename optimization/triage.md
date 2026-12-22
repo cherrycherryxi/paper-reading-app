@@ -1,8 +1,15 @@
 # Triage
 
-Maintained by Agent1 (daily 01:00 CST). Do not hand-edit unless correcting the agent.
+Maintained via reviewed weekly planning; prior local/nightly schedule retired.
 
-Last triaged: 2026-10-23
+Last triaged: 2026-10-23 (historical; no current assignment)
+
+## 2026-12-22 reconciliation
+
+- Verified main and feature/agent at 3ba20f5 before remediation; OPT-183 and OPT-184 are in production (4a34057 for OPT-184).
+- OPT-185 is not closed by OPT-184. Other historical items need fresh code evidence before selection.
+- Next up: none. Old assignment is cancelled; no unattended implementation until a fresh owner-approved item and least-privilege cloud canary.
+- Historical rows below are snapshots, not a current task queue.
 
 ## 夜间 triage（2026-10-23，Agent1）
 

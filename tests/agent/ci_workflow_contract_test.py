@@ -16,11 +16,11 @@ class CiWorkflowContractTests(unittest.TestCase):
         self.assertIn("log_server\\\\.py", source)
         self.assertNotIn("rg --hidden", source)
 
-    def test_failed_feature_push_uses_codex_not_claude_issue_handoff(self):
+    def test_failed_feature_push_does_not_run_an_agent(self):
         source = CI.read_text()
-        self.assertIn("openai/codex-action@v1", source)
-        self.assertIn("secrets.OPENAI_API_KEY", source)
-        self.assertIn("github.ref == 'refs/heads/feature/agent'", source)
+        self.assertNotIn("openai/codex-action", source)
+        self.assertNotIn("secrets.OPENAI_API_KEY", source)
+        self.assertIn("branches: [main, feature/agent]", source)
         self.assertNotIn("@claude", source)
         self.assertNotIn("gh issue create", source)
 

@@ -11161,6 +11161,25 @@
       ],
       "occurrences": 1,
       "last_seen": "2026-12-19T16:10:29Z"
+    },
+    {
+      "id": "bug-633",
+      "priority": "P0",
+      "status": "fixed",
+      "title": "Legacy unattended automation allowed unsafe permissions and automatic shared-branch operations",
+      "timestamp": "2026-12-22T12:14:16Z",
+      "fixed_at": "2026-12-22T12:14:16Z",
+      "error_message": "Unsafe legacy execution and direct shared-branch writes",
+      "file": "scripts/codex/",
+      "root_cause": "Local model adapter was not equivalent to a sandbox; obsolete launchd tasks and old contract tests preserved unsafe operations",
+      "fix": "Retire local entry points, replace with read-only monitor and weekly planning; hold cloud implementation pending scoped identity; enforce exact SHA release and PR gate",
+      "tags": [
+        "automation",
+        "security"
+      ],
+      "related_bugs": [],
+      "occurrences": 1,
+      "last_seen": "2026-12-22T12:14:16Z"
     }
   ]
 }

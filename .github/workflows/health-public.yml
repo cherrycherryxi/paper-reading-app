@@ -1,0 +1,32 @@
+name: ReadJot external health
+on:
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: readjot-external-health
+  cancel-in-progress: false
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Probe public health twice before failing
+        shell: bash
+        run: |
+          set -euo pipefail
+          check() {
+            local payload code
+            payload="$(curl --disable --silent --show-error --fail --max-time 8 --max-filesize 4096 \
+              --header 'Cache-Control: no-cache' --write-out '\n%{http_code}' \
+              https://read.readjot.com/api/health)" || return 1
+            code="${payload##*$'\n'}"
+            [ "$code" = 200 ] || return 1
+            printf '%s' "${payload%$'\n'*}" | jq -e '.ok == true' >/dev/null
+          }
+          if check; then echo 'Public health OK'; exit 0; fi
+          sleep 20
+          if check; then echo 'Public health recovered on retry'; exit 0; fi
+          echo '::error::Public ReadJot health failed twice; investigate service/tunnel/network.'
+          exit 1

@@ -29,7 +29,7 @@ For a focused change, run the smallest relevant Python and Node test files and r
 
 ## Production release notes
 
-生产发布统一使用 `scripts/codex/deploy-prod.sh`。脚本会调用 release hook，按上一版 `main` 与待发布提交自动生成 `docs/releases/YYYY-MM-DD-<commit>.md`，再推送 `feature/agent`、推进生产 `main`、更新 Prod 并重启服务。不要手工绕过该流程发布，以免遗漏版本说明。
+生产发布统一使用 `scripts/codex/deploy-prod.sh`（详见 `scripts/codex/README.md`）。开发分支由 PR + CI 保护；先用 `--prepare-notes --expected-sha=<SHA>` 生成说明并经独立 PR 合入 feature/agent，再由 owner 明确批准 `--expected-sha=<新完整 SHA>` 的发布。禁止无人值守合并/发版、直接推送 feature/agent 或用管理员凭据运行 agent。
 
 ## OpenWolf and Codex
 

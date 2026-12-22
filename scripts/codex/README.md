@@ -1,117 +1,23 @@
-# Codex Local Automation
+# ReadJot automation policy (2026-12-22)
 
-Provider-neutral invocation lives in the shared user runtime at
-`/Users/huangnanqi/CursorProjects/agent-runtime`; thin adapters remain under
-`scripts/agent/`. It currently supports the existing Codex CLI
-and Claude Code backed by DeepSeek's Anthropic-compatible endpoint. Existing
-LaunchAgents still call the Codex scripts directly: adding the runner does not
-switch schedules or enable duplicate jobs. Unsafe mode fails closed unless the
-caller explicitly sets `AGENT_RUNNER_ALLOW_UNSAFE=1`; task scripts remain
-responsible for timeout, output markers, path allowlists, tests, Git, and alerts.
+## Active design
+- GitHub CI is the deterministic gate. No automatic AI review/fix, merge, or deploy.
+- Local monitor: `health-monitor.py`, no database, no API keys, no LLM. Every 7 minutes from an operator-installed LaunchAgent outside the repository (run `scripts/codex/install-health-monitor.sh --install` once). Two failures trigger an alert, two successes recover; failed delivery is retried. `--once` runs read-only checks without saving state or alerting. Local notifications are best-effort; a separate external observer is needed to detect host shutdown. The read-only GitHub Actions workflow health-public.yml checks the public endpoint every 15 minutes after the workflow reaches default branch main, with two probes before failure; owner must verify scheduled execution and notification routing. It has no checkout, token permissions, secrets, model or restart.
+- Weekly report + triage + exploration + product-owner focus: one private read-only scheduled report based on current GitHub evidence and verified code. No direct branch writes or publication of user metrics.
+- Cloud implementation: paused until a separately scoped identity and explicit owner-approved single item pass a manual canary. See nightly-product-agents skill. A draft PR is the only allowed write; never merge or deploy. Old triage/explore schedules and duplicate implementation stay paused.
+- Old launchd plists are archived with Disabled=true. Legacy entry points exit 78 without contacting a model, writing files, or running Git. Git history retains prior implementations. Do not reinstall or enable them.
 
-The first migration canary was `scripts/agent/paper-wrapup-shadow.sh`. It invokes
-Claude Code + DeepSeek in read-only mode and writes only to
-`~/.claude/agent-shadow/paper-wrapup/`. It never sends email, writes the
-canonical daily report, changes Git state, or installs a LaunchAgent. It remains
-manual until repeated real runs satisfy the report marker, exit-code, cost, and
-content checks.
+## GitHub gates
+The repository uses protected history (no force-push/deletion), a feature/agent PR+CI gate and a main update restriction with administrator release bypass. Keep administrator credentials out of unattended agents. The owner is the sole reviewer; GitHub does not enforce a second reviewer. Do not share an owner credential with automation. Check secret-scanning and push protection are enabled.
 
-After a real shadow report passed its marker/date/length contract and its cited
-commits were checked locally, the formal `paper-wrapup.sh` model stage moved to
-the provider-neutral runner with `claude-deepseek`. The new LaunchAgent label is
-`com.huangnanqi.paper-agent-wrapup`; the old `paper-codex-wrapup` plist remains
-on disk, unloaded, as rollback. The model receives a deterministic Git log from
-the shell and has only Read/Glob/Grep tools. Email, idempotency markers, report
-file writes, timeout, and alerting remain shell-owned.
+## Manual releases only
 
-## DeepSeek model and billing policy
-
-- Flash: wrapup, weekly report, nightly triage, nightly explore, product owner.
-- Pro: nightly implement, morning PR handling, owner-choice implement poll.
-- No model: weekly production release, tests, Git checks, email, locks, and
-  state transitions.
-- Thinking Effort: every scheduled/headless automation uses `low`; model tier
-  selection remains independent.
-
-Claude Code's `total_cost_usd` prices unknown third-party models with Claude's
-rate table and is not used as the DeepSeek bill. The runner requests JSON,
-prints only its `result` for legacy marker parsers, and appends corrected usage
-to `~/.claude/agent-usage/deepseek-usage.jsonl`. The calculator uses each
-model's cache-hit, cache-miss, and output tokens plus DeepSeek's weekday UTC
-peak windows. Pricing lives in the shared runtime's dated
-`config/deepseek-pricing.json` and must be updated when DeepSeek changes its
-official pricing page.
-
-These are Codex copies of the local `paper-morning`, `paper-implement-poll`,
-`paper-wrapup`, Sunday weekly-report, Monday product-owner, and autonomous
-nightly triage/implement/explore tasks.
-
-The existing Claude scripts and LaunchAgents remain unchanged on disk. They are currently unloaded. The three Codex LaunchAgents have been copied to `~/Library/LaunchAgents` and are currently loaded after explicit operator approval.
-
-Morning and implement-poll retain their explicit unsafe execution contract because
-they need tests, GitHub PR operations, branch pushes, dev merges, and backend
-restart. Their legacy Codex-shaped invocation now passes through
-`scripts/agent/codex-exec-compat.sh` to Claude Code + DeepSeek. Their prompts
-prohibit `main` and production deployment, and the repository pre-push hook
-remains an additional guard.
-
-Wrapup uses the provider-neutral runner in read-only mode; the model returns
-report text and the shell script writes the file and sends email
-deterministically. A real CCDS shadow report passed before cutover.
-
-Weekly report also uses a read-only Codex model stage. Shell code owns north-star
-metrics, the idempotent `signals.md` commit, report-file writing, and email. It
-always works from an isolated worktree when pushing the metrics row, so the
-owner's active checkout is not switched or overwritten.
-
-Product owner uses an isolated detached worktree. Codex runs with
-`--sandbox workspace-write`, receives recent Git/PR evidence prepared by the
-shell, and may only change the four optimization planning files plus `.wolf/`.
-The shell rejects any out-of-scope path before it commits and pushes to
-`feature/agent`; Codex never commits, pushes `main`, or deploys production.
-
-Active labels after migration:
-
-- `com.huangnanqi.paper-codex-weekly-report` — Sunday 18:00
-- `com.huangnanqi.paper-codex-product-owner` — Monday 08:00（DeepSeek 低谷时段）
-
-The legacy `com.huangnanqi.weekly-report` and
-`com.huangnanqi.product-owner` files remain on disk for rollback but must stay
-unloaded while their Codex equivalents are loaded.
-
-`paper-implement-poll` still checks every 30 minutes, but on weekdays it keeps
-the selection in `WAITING` during 09:00–12:00 and 14:00–18:00 Asia/Shanghai.
-The next off-peak poll reads the reply and starts the Pro implementation.
-
-## Nightly autonomous pipeline
-
-- `nightly-triage.sh` — 01:00, reconciles backlog/triage and assigns one item.
-- `nightly-implement.sh` — 04:00, reads the same day's `triage.md` `Next up`
-  assignment, then implements one item, runs both full test suites, and opens a PR targeting `feature/agent`.
-  It is independent of the 07:00 morning candidate cards and their owner-reply state.
-  It never merges; a failing suite produces a draft PR.
-- `nightly-explore.sh` — 05:00 with a 07:00 recovery trigger, runs independently
-  of Implement, appends evidence-backed findings and promotes at most two.
-
-Each task runs in an isolated disposable clone, never a linked worktree, and
-has a per-day completion marker plus a lock directory under
-`~/.claude/codex-nightly`. A failed clone is retained and logged for diagnosis;
-it is never reported as an empty Codex change. Explore has no Implement
-dependency. The second Explore trigger is idempotent and recovers a failed or
-interrupted 05:00 Explore run.
-
-For side-effect-free verification, set `PAPER_NIGHTLY_DRY_RUN=1`,
-`PAPER_NIGHTLY_SKIP_FETCH=1`, and optionally `PAPER_NIGHTLY_BASE_REF=HEAD`.
-Dry-run never commits, pushes, creates PRs, sends alerts, or writes completion
-markers.
-
-Before changing the active schedule, run both new scripts with their
-`PAPER_WEEKLY_DRY_RUN=1` / `PAPER_PRODUCT_DRY_RUN=1` flags and verify Codex
-authentication, branch safety, output markers, path allowlists, and email
-idempotency. Never load the Codex and Claude versions of the same task
-simultaneously.
-
-When manually re-running the Monday ritual during the first seven days of a
-month after a successful prune dry-run, set `PAPER_PRODUCT_SKIP_PRUNE=1` to
-avoid repeating the expensive monthly `explore.md` cleanup. The scheduled job
-does not set this flag and therefore keeps the monthly prune behavior.
+A direct push to feature/agent (including release-note commits) now fails by design. Use a clean isolated checkout of the exact latest feature/agent SHA. Prepare release notes:
+```bash
+scripts/codex/deploy-prod.sh --prepare-notes --expected-sha=<full-feature-SHA>
+```
+Open a release-notes-only PR targeting feature/agent; manually review/merge after CI. If code changes before this PR lands, regenerate notes. In a fresh clean checkout of the newly reviewed feature/agent SHA, with the project's .venv available:
+```bash
+scripts/codex/deploy-prod.sh --expected-sha=<full-reviewed-feature-SHA>
+```
+This requires clean checkouts, exact release notes covering the code tree, local full tests and a release lock; pushes only the immutable SHA to main via the owner release credential, verifies exact production SHA, restarts MCP then backend, and validates health plus actual versioned assets locally and publicly. Do not use --yes without explicit owner release approval. If remote main advanced but production did not, investigate; --from-main with the current exact main SHA is a recovery mode, not rollback. Never force-push. On failed post-release validation preserve evidence and diagnose; do not automatically roll back.
