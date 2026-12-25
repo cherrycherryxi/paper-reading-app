@@ -1,10 +1,30 @@
-# Codex Local Automation
+# ReadJot automation
+
+## Verified status on 2026-12-25
+
+The local development and reporting schedules are disabled. This includes
+triage, implementation, exploration, morning cards, reply polling, wrapup,
+weekly reports, planning, midweek checks and weekly production releases.
+The four cloud nightly tasks (Triage, Explore and two Implement entries)
+are also disabled. A script or plist in this repository does not imply
+an active schedule.
+
+Production backend, MCP and tunnel services remain active. The separate
+local LaunchAgent `com.huangnanqi.paper-health-safe` checks the local and
+public health endpoints every 420 seconds. Two consecutive failures trigger
+a macOS notification and two consecutive successes confirm recovery.
+It uses no model or production database. Check the local state at
+`~/Library/Application Support/Paper Reading App/Monitoring/status.json`.
+
+## Historical runner configuration
+
+All timings and model choices below describe the former setup.
 
 Provider-neutral invocation lives in the shared user runtime at
 `/Users/huangnanqi/CursorProjects/agent-runtime`; thin adapters remain under
 `scripts/agent/`. It currently supports the existing Codex CLI
-and Claude Code backed by DeepSeek's Anthropic-compatible endpoint. Existing
-LaunchAgents still call the Codex scripts directly: adding the runner does not
+and Claude Code backed by DeepSeek's Anthropic-compatible endpoint. The former
+LaunchAgents called the Codex scripts directly: adding the runner does not
 switch schedules or enable duplicate jobs. Unsafe mode fails closed unless the
 caller explicitly sets `AGENT_RUNNER_ALLOW_UNSAFE=1`; task scripts remain
 responsible for timeout, output markers, path allowlists, tests, Git, and alerts.
@@ -46,8 +66,6 @@ These are Codex copies of the local `paper-morning`, `paper-implement-poll`,
 `paper-wrapup`, Sunday weekly-report, Monday product-owner, and autonomous
 nightly triage/implement/explore tasks.
 
-The existing Claude scripts and LaunchAgents remain unchanged on disk. They are currently unloaded. The three Codex LaunchAgents have been copied to `~/Library/LaunchAgents` and are currently loaded after explicit operator approval.
-
 Morning and implement-poll retain their explicit unsafe execution contract because
 they need tests, GitHub PR operations, branch pushes, dev merges, and backend
 restart. Their legacy Codex-shaped invocation now passes through
@@ -70,7 +88,7 @@ shell, and may only change the four optimization planning files plus `.wolf/`.
 The shell rejects any out-of-scope path before it commits and pushes to
 `feature/agent`; Codex never commits, pushes `main`, or deploys production.
 
-Active labels after migration:
+Former labels and schedules:
 
 - `com.huangnanqi.paper-codex-weekly-report` — Sunday 18:00
 - `com.huangnanqi.paper-codex-product-owner` — Monday 08:00（DeepSeek 低谷时段）
@@ -79,7 +97,7 @@ The legacy `com.huangnanqi.weekly-report` and
 `com.huangnanqi.product-owner` files remain on disk for rollback but must stay
 unloaded while their Codex equivalents are loaded.
 
-`paper-implement-poll` still checks every 30 minutes, but on weekdays it keeps
+`paper-implement-poll` was configured to check every 30 minutes, but on weekdays it keeps
 the selection in `WAITING` during 09:00–12:00 and 14:00–18:00 Asia/Shanghai.
 The next off-peak poll reads the reply and starts the Pro implementation.
 
@@ -105,7 +123,7 @@ For side-effect-free verification, set `PAPER_NIGHTLY_DRY_RUN=1`,
 Dry-run never commits, pushes, creates PRs, sends alerts, or writes completion
 markers.
 
-Before changing the active schedule, run both new scripts with their
+Before any future reactivation, run both weekly scripts with their
 `PAPER_WEEKLY_DRY_RUN=1` / `PAPER_PRODUCT_DRY_RUN=1` flags and verify Codex
 authentication, branch safety, output markers, path allowlists, and email
 idempotency. Never load the Codex and Claude versions of the same task
