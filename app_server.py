@@ -4304,7 +4304,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        self.wfile.write(body)
+        if getattr(self, "command", None) != "HEAD":
+            self.wfile.write(body)
 
     def _send_html(self, html: str, status: int = 200) -> None:
         body = html.encode("utf-8")
@@ -4492,6 +4493,13 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_OPTIONS(self) -> None:
         self._send_json({}, 204)
+
+    def do_HEAD(self) -> None:
+        # Only the public health probe supports HEAD. Never dispatch private routes.
+        if urlparse(self.path).path != "/api/health":
+            self.send_error(501, "Unsupported method ('HEAD')")
+            return
+        self.do_GET()
 
     def do_GET(self) -> None:
         parsed = urlparse(self.path)
