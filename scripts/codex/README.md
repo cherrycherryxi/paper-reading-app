@@ -1,9 +1,23 @@
-# ReadJot automation policy (2026-12-22)
+# ReadJot automation policy (2026-12-25)
 
-## Active design
+## Verified status on 2026-12-25
+
+Local triage, implementation, exploration, morning cards, reply polling,
+wrapup, weekly reports, product planning, midweek checks and scheduled
+production releases are disabled. Cloud Triage, Explore and both Implement
+entries are disabled too. Historical schedules in optimization documents
+do not describe active jobs.
+
+Production backend, MCP and tunnel services remain active. The independent
+`com.huangnanqi.paper-health-safe` LaunchAgent checks local and public health
+every 420 seconds. Its state is stored at
+`~/Library/Application Support/Paper Reading App/Monitoring/status.json`.
+
+## Automation policy
+
 - GitHub CI is the deterministic gate. No automatic AI review/fix, merge, or deploy.
 - Local monitor: `health-monitor.py`, no database, no API keys, no LLM. Every 7 minutes from an operator-installed LaunchAgent outside the repository (run `scripts/codex/install-health-monitor.sh --install` once). Two failures trigger an alert, two successes recover; failed delivery is retried. `--once` runs read-only checks without saving state or alerting. Local notifications are best-effort; a separate external observer is needed to detect host shutdown. The read-only GitHub Actions workflow health-public.yml checks the public endpoint every 15 minutes after the workflow reaches default branch main, with two probes before failure; owner must verify scheduled execution and notification routing. It has no checkout, token permissions, secrets, model or restart.
-- Weekly report + triage + exploration + product-owner focus: one private read-only scheduled report based on current GitHub evidence and verified code. No direct branch writes or publication of user metrics.
+- Weekly report + triage + exploration + product-owner focus: planned as one private read-only report (no active schedule verified) based on current GitHub evidence and verified code. No direct branch writes or publication of user metrics.
 - Cloud implementation: paused until a separately scoped identity and explicit owner-approved single item pass a manual canary. See nightly-product-agents skill. A draft PR is the only allowed write; never merge or deploy. Old triage/explore schedules and duplicate implementation stay paused.
 - Old launchd plists are archived with Disabled=true. Legacy entry points exit 78 without contacting a model, writing files, or running Git. Git history retains prior implementations. Do not reinstall or enable them.
 

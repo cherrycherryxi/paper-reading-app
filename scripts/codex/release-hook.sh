@@ -70,9 +70,9 @@ maintenance_list = "\n".join(f"- `{sha}` {subject}" for sha, subject, _, _ in ma
 
 out.write_text(f"""# 生产版本更新说明
 
-> 发布日期：{env('RELEASE_DATE')}  
-> 版本提交：`{env('RELEASE_TARGET')}`  
-> 上一版本：`{env('RELEASE_BASE')}`  
+> 发布日期：{env('RELEASE_DATE')}
+> 版本提交：`{env('RELEASE_TARGET')}`
+> 上一版本：`{env('RELEASE_BASE')}`
 > 本次提交数：{env('RELEASE_COUNT')}
 
 ## 一句话概览
@@ -122,7 +122,7 @@ out.write_text(f"""# 生产版本更新说明
 
 ## 回滚信息
 
-如需回滚，将生产代码快进/切换回上一版本 `{env('RELEASE_BASE')}`，然后重启 Prod 服务；生产数据库和用户上传文件不会被发布脚本删除。
+如需回滚，请通过新 PR 恢复至上一版本 `{env('RELEASE_BASE')}` 的内容，经 CI 和正式发布流程上线。禁止强推或重置生产分支。
 
 ## 发布记录
 

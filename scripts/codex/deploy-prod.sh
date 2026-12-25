@@ -70,6 +70,7 @@ fi
 .venv/bin/python -m pytest tests/ -v
 node --test tests/frontend/*.test.js
 [ -z "$(git status --porcelain)" ] || die "测试修改了当前检出"
+[ "$(git rev-parse HEAD)" = "$TARGET" ] || die "测试期间检出版本变化"
 # Recheck remote pointers after tests; use immutable SHA rather than a branch name.
 git fetch "$REMOTE" +refs/heads/feature/agent:refs/remotes/origin/feature/agent +refs/heads/main:refs/remotes/origin/main
 [ "$(git rev-parse origin/main)" = "$BASE" ] || die "main 已变化"

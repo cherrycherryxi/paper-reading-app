@@ -6479,5 +6479,3 @@
 | 21:03 | Edited tests/agent/deepseek_retry_test.py | modified test_empty_content_truncated_by_length_raises_instead_of_returning_blank() | ~596 |
 | 21:03 | 排查并修复 reading-insights 连续 502：deepseek-v4-flash 推理 token 吃光 max_tokens=420，content 为空 | app_server.py, tests/agent/reading_insights_test.py, tests/agent/deepseek_retry_test.py, .wolf/buglog.json | 已用真实 prompt 复现并验证修复 (420 空 / 2400 正常)，全量 549 passed | ~18k |
 | 21:03 | Session end: 17 writes across 7 files (app_server.py, chat.js, agent_backend_reliability_test.py, chat-agent-approval.test.js, agent_backend_property_test.py) | 8 reads | ~228133 tok |
-
-- 2026-12-22: automation safety remediation. Replaced hazardous legacy scheduled entries with fail-closed stubs; documented private weekly planning, scoped manual cloud canary, health monitor, and immutable owner release. See PR and CI for actual verification; no automated deploy.

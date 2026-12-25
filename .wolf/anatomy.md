@@ -811,9 +811,3 @@
 - `material.md` — 真实素材 (~37 tok)
 - `vars.sh` (~46 tok)
 - `文案.md` — 标题三选一 (~169 tok)
-
-## 2026-12-22 automation safeguards
-- scripts/codex/health-monitor.py — deterministic read-only health checks; no production database reads.
-- scripts/codex/validate-agent-diff.py — exact path validation against verified base.
-- scripts/codex/verify-release-assets.py — actual served assets verified against reviewed SHA.
-- Legacy local automation entry points intentionally exit 78. See scripts/codex/README.md.
