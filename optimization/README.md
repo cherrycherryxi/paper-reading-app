@@ -1,6 +1,11 @@
 # Optimization Pipeline
 
-This folder drives a 3-agent automated optimization loop (scheduled remote Claude Code agents).
+The scheduled optimization loop is disabled as of 2026-12-25.
+See [verified automation status](../scripts/codex/README.md).
+Treat generated priorities and assignments as dated records.
+
+## Historical three-agent workflow
+
 All work happens on the `feature/agent` branch.
 
 ## Files

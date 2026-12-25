@@ -1,6 +1,7 @@
 # 项目推进方案(roadmap)
 
-> 建立日期:2026-06-12。owner 每天稳定投入 1–2 小时;夜间 3 个 agent(triage → implement → explore)持续运转。
+> 建立日期:2026-06-12。owner 每天稳定投入 1–2 小时;当时的夜间流程包括 triage、implement、explore。
+> 2026-12-25 核查：夜间流程与定期规划均已停用。下文保留历史计划，详见[自动化状态](../scripts/codex/README.md)。
 > 本文件是「方向层」,backlog.md 是「执行层」。每月第一个周一复盘并修订本文件。
 
 ## 0. 一句话诊断
